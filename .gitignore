@@ -5,3 +5,6 @@ dist
 .env.*
 !.env.example
 *.tsbuildinfo
+
+# Dados financeiros pessoais (nunca enviar ao GitHub)
+dados/

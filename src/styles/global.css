@@ -1315,6 +1315,25 @@ input[type='range'] {
 .status-text--critical {
   color: var(--critical);
 }
+.status-text--good {
+  color: var(--good);
+}
+.form > .status-text {
+  display: block;
+  line-height: 1.5;
+}
+.form > .status-text svg {
+  vertical-align: -2px;
+  margin-right: 4px;
+}
+code.path {
+  font-size: 0.82em;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
 
 .event-row {
   display: flex;

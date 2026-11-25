@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { createStore, newId, type DataStore } from '../lib/storage';
+import { createStore, newId, type DataStore, type StorageInfo } from '../lib/storage';
+import { useToast } from './ToastProvider';
 import { defaultCategories, mergeSettings } from '../lib/defaults';
 import { todayInTz } from '../lib/dates';
 import { paymentKey } from '../lib/recurrence';
@@ -39,6 +40,8 @@ interface DataState {
   events: AgendaEvent[];
   media: Omit<MediaRecord, 'blob'>[];
   today: string;
+  /** Onde os dados estão salvos (arquivo no computador ou navegador). */
+  storage: StorageInfo | null;
 }
 
 interface DataApi extends DataState {
@@ -107,7 +110,11 @@ export function DataProvider({ children, store: injected }: { children: ReactNod
     events: [],
     media: [],
     today: todayInTz(mergeSettings(undefined).timezone),
+    storage: null,
   }));
+  const toast = useToast();
+  const toastRef = useRef(toast);
+  toastRef.current = toast;
   const stateRef = useRef(state);
   stateRef.current = state;
 
@@ -131,6 +138,7 @@ export function DataProvider({ children, store: injected }: { children: ReactNod
         await store.setKV('seeded', true);
       }
       const settings = mergeSettings(savedSettings);
+      const storage = (await store.info?.()) ?? null;
       // Migração segura para contas: cria a Conta Principal com o saldo inicial existente
       // e associa a ela os lançamentos antigos. Nada é apagado; rodar de novo não muda nada.
       const mig = migrateToAccounts(settings, savedAccounts, savedTransactions, savedRecurring, newId, nowIso());
@@ -151,7 +159,11 @@ export function DataProvider({ children, store: injected }: { children: ReactNod
         events,
         media: media.map(({ blob: _b, ...m }) => m),
         today: todayInTz(settings.timezone),
+        storage,
       });
+      if (storage?.kind === 'file' && storage.migratedFromBrowser) {
+        toastRef.current.success(`Seus dados do navegador foram copiados para o arquivo ${storage.path}.`);
+      }
     } catch (e) {
       console.error(e);
       setState((s) => ({
@@ -476,9 +488,8 @@ export function DataProvider({ children, store: injected }: { children: ReactNod
   const importBackup = useCallback(
     async (data: BackupFile) => {
       if (data?.app !== 'agenda-financeira' || !Array.isArray(data.transactions)) throw new Error('Arquivo de backup inválido.');
-      const media = await store.list('media');
-      await store.clearAll();
-      await store.putMany('media', media);
+      // Fotos e vídeos de fundo não fazem parte do backup: são preservados.
+      await store.clearAll({ keepMedia: true });
       await store.setKV('seeded', true);
       const settings = mergeSettings(data.settings);
       await store.setKV('settings', settings);

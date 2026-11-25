@@ -66,9 +66,19 @@ src/
 
 ### Persistência e segurança
 
-- Os dados ficam no **IndexedDB** do navegador (inclusive fotos e vídeos de fundo) e sobrevivem a
-  recarregamentos e ao fechamento do navegador. O app solicita armazenamento persistente.
-- Nenhum dado financeiro fica no código-fonte ou em arquivos públicos.
+- Com `npm run dev` (ou `npm run preview`), **todos os dados são gravados em arquivo** no seu computador:
+  `dados/agenda-financeira.json` dentro da pasta do projeto. Fotos e vídeos de fundo ficam em `dados/midia/`.
+  O caminho aparece no CMD ao iniciar e em **Configurações → Dados e backup**.
+- Os dados **não dependem do cache do navegador**: funcionam em qualquer navegador e porta e sobrevivem à limpeza
+  dos dados de navegação.
+- Cada alteração é gravada na hora, de forma segura (arquivo temporário + renomear). Cópias diárias ficam em
+  `dados/backups/` (últimas 30), e uma cópia extra é feita antes de “Apagar todos os dados”.
+- Na primeira vez, o app **copia para o arquivo** os dados que estiverem no navegador (versões anteriores).
+- A pasta `dados/` está no `.gitignore`: seus dados financeiros nunca vão para o GitHub.
+- Para salvar em outra pasta (ex.: OneDrive), defina `AGENDA_DATA_DIR` antes de iniciar:
+  `set AGENDA_DATA_DIR=C:\Users\voce\OneDrive\agenda` e depois `npm run dev`.
+- A API local só responde ao próprio computador.
+- Sem o servidor local (ex.: site publicado), o app usa o navegador (IndexedDB) e avisa isso em Configurações.
 - O **PIN** opcional é derivado com PBKDF2-SHA-256 (WebCrypto); o PIN em si nunca é gravado.
 
 ### Expansão para vários dispositivos

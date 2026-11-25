@@ -1,6 +1,6 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { Bell, Database, Download, Image, Lock, Palette, Tags, Upload, Wallet } from 'lucide-react';
+import { AlertTriangle, Bell, Database, Download, HardDrive, Image, Lock, Palette, Tags, Upload, Wallet } from 'lucide-react';
 import { useData, type BackupFile } from '../store/DataProvider';
 import { useToast } from '../store/ToastProvider';
 import { useAuth } from '../auth/AuthProvider';
@@ -182,7 +182,7 @@ function SecuritySettings() {
   return (
     <form className="form" onSubmit={submit} noValidate>
       <p className="muted small">
-        Proteja o acesso neste dispositivo com um PIN. Os dados ficam armazenados apenas no seu navegador (IndexedDB), nunca no código-fonte. A arquitetura está preparada para login e sincronização entre dispositivos.
+        Proteja o acesso neste dispositivo com um PIN. Os dados ficam no seu computador (arquivo em dados/), nunca no código-fonte nem no GitHub. A arquitetura está preparada para login e sincronização entre dispositivos.
       </p>
       {isProtected && (
         <Field label="PIN atual">
@@ -222,7 +222,7 @@ function SecuritySettings() {
 }
 
 function DataSettings() {
-  const { exportBackup, importBackup, resetAll, transactions, events, recurring } = useData();
+  const { exportBackup, importBackup, resetAll, transactions, events, recurring, storage } = useData();
   const toast = useToast();
   const confirm = useConfirm();
   const fileRef = useRef<HTMLInputElement>(null);
@@ -263,7 +263,7 @@ function DataSettings() {
   const doReset = async () => {
     const ok = await confirm({
       title: 'Apagar todos os dados?',
-      message: 'Lançamentos, gastos fixos, eventos, categorias, fundos e configurações serão apagados deste dispositivo. Esta ação não pode ser desfeita.',
+      message: 'Lançamentos, contas, gastos fixos, eventos, categorias, fundos e configurações serão apagados. Se estiver salvando em arquivo, uma cópia de segurança é guardada na pasta backups antes.',
       confirmLabel: 'Apagar tudo',
       danger: true,
     });
@@ -274,6 +274,15 @@ function DataSettings() {
 
   return (
     <div className="form">
+      {storage?.kind === 'file' ? (
+        <p className="status-text status-text--good" role="status">
+          <HardDrive size={14} aria-hidden /> Salvando automaticamente no arquivo <code className="path">{storage.path}</code>. Cópias diárias ficam na pasta <code className="path">backups</code> ao lado dele.
+        </p>
+      ) : (
+        <p className="status-text status-text--warning" role="status">
+          <AlertTriangle size={14} aria-hidden /> Seus dados estão só no armazenamento deste navegador e podem sumir se ele for limpo. {storage?.reason} Enquanto isso, exporte um backup com frequência.
+        </p>
+      )}
       <p className="muted small">
         {transactions.length} lançamento(s) · {recurring.length} gasto(s) fixo(s) · {events.length} evento(s). Use o backup para levar seus dados a outro dispositivo.
       </p>
