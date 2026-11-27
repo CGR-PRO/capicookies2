@@ -1,0 +1,25 @@
+{
+  "name": "agenda-financas-desktop",
+  "productName": "Agenda & Finanças",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Agenda pessoal e financeira — versão desktop (Electron), local e offline.",
+  "author": "Agenda & Finanças",
+  "main": "app/main.cjs",
+  "scripts": {
+    "build:web": "npm --prefix .. run build && node scripts/copy-web.cjs",
+    "build:main": "node scripts/build-main.cjs",
+    "build": "npm run build:web && npm run build:main",
+    "start": "npm run build && electron .",
+    "dist:win": "npm run build && electron-builder --win dir --x64 --publish never && node scripts/make-installer.cjs",
+    "dist:mac": "npm run build && electron-builder --mac dmg zip --publish never",
+    "dist:linux": "npm run build && electron-builder --linux AppImage --publish never",
+    "postinstall": "node node_modules/electron/install.js"
+  },
+  "devDependencies": {
+    "electron": "^45.5.0",
+    "electron-builder": "^26.0.12",
+    "esbuild": "^0.25.10",
+    "resedit": "^3.1.1"
+  }
+}

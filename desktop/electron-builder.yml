@@ -1,0 +1,59 @@
+# Configuração dos instaladores (electron-builder).
+appId: app.agendafinancas.desktop
+productName: Agenda & Finanças
+copyright: Uso pessoal e familiar
+directories:
+  output: release
+  buildResources: ../build
+files:
+  - app/**/*
+  - package.json
+asar: true
+compression: normal
+extraMetadata:
+  main: app/main.cjs
+
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  icon: ../build/icon.ico
+  executableName: AgendaFinancas
+  # Sem certificado de assinatura de código: o ícone e a versão do .exe são gravados
+  # por scripts/after-pack.cjs (não depende de Wine). Ver docs/INSTALACAO.md.
+  signAndEditExecutable: false
+  artifactName: Agenda-Financas-Setup-${version}-win-x64.${ext}
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowElevation: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: Agenda & Finanças
+  uninstallDisplayName: Agenda & Finanças
+  installerIcon: ../build/icon.ico
+  uninstallerIcon: ../build/icon.ico
+  installerHeaderIcon: ../build/icon.ico
+  # Os dados ficam em %APPDATA%\Agenda & Finanças\dados e NUNCA são apagados ao atualizar/desinstalar.
+  deleteAppDataOnUninstall: false
+  installerLanguages: [pt_BR]
+  language: "1046"
+
+mac:
+  target:
+    - target: dmg
+    - target: zip
+  icon: ../build/icon.png
+  category: public.app-category.productivity
+  artifactName: Agenda-Financas-${version}-mac-${arch}.${ext}
+
+linux:
+  target: [AppImage]
+  icon: ../build/icon.png
+  category: Office
+  artifactName: Agenda-Financas-${version}-linux-${arch}.${ext}
+
+afterPack: scripts/after-pack.cjs
+publish: null
