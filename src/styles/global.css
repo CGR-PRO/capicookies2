@@ -3221,3 +3221,33 @@ code.path {
   flex-direction: column;
   gap: 2px;
 }
+
+/* Áreas seguras (celulares com entalhe/barra de gestos; app em tela cheia no Android 15+ e iOS).
+   Em computadores, env(safe-area-inset-*) vale 0 e nada muda. */
+@media (max-width: 900px) {
+  .mobile-topbar {
+    margin-top: calc(10px + var(--safe-area-inset-top, env(safe-area-inset-top, 0px)));
+    top: calc(10px + var(--safe-area-inset-top, env(safe-area-inset-top, 0px)));
+    margin-left: calc(16px + var(--safe-area-inset-left, env(safe-area-inset-left, 0px)));
+    margin-right: calc(16px + var(--safe-area-inset-right, env(safe-area-inset-right, 0px)));
+  }
+  .sidebar,
+  .sidebar.is-collapsed {
+    top: calc(16px + var(--safe-area-inset-top, env(safe-area-inset-top, 0px)));
+    bottom: calc(16px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
+    left: calc(16px + var(--safe-area-inset-left, env(safe-area-inset-left, 0px)));
+  }
+  .content {
+    padding-bottom: calc(40px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
+    padding-left: calc(16px + var(--safe-area-inset-left, env(safe-area-inset-left, 0px)));
+    padding-right: calc(16px + var(--safe-area-inset-right, env(safe-area-inset-right, 0px)));
+  }
+}
+@media (max-width: 640px) {
+  .modal__footer {
+    padding-bottom: calc(18px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
+  }
+  .toast-region {
+    bottom: calc(16px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
+  }
+}

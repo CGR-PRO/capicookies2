@@ -15,6 +15,9 @@ interface NativeBridge {
   /** Token do GitHub guardado de forma cifrada pelo sistema (somente desktop). */
   getUpdateToken?(): Promise<string | null>;
   setUpdateToken?(token: string | null): Promise<void>;
+  /** Celular: implementa a API local de dados (/api/dados) sobre o armazenamento do app. */
+  dataFetch?: typeof fetch;
+  appInfo?(): Promise<{ version: string; platform: string; dataDir?: string }>;
 }
 
 declare global {

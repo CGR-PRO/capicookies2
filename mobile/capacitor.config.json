@@ -1,0 +1,18 @@
+{
+  "appId": "app.agendafinancas.mobile",
+  "appName": "Agenda & Finanças",
+  "webDir": "www",
+  "android": {
+    "backgroundColor": "#dbe7f4",
+    "allowMixedContent": false,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false
+  },
+  "ios": {
+    "backgroundColor": "#dbe7f4",
+    "contentInset": "always"
+  },
+  "server": {
+    "androidScheme": "https"
+  }
+}

@@ -349,7 +349,9 @@ class AutoStore implements DataStore {
   private reason = '';
 
   constructor() {
-    this.inner = FileStore.open('./api/dados', fetch.bind(globalThis), () => new IndexedDBStore()).catch((e) => {
+    // No celular, a ponte nativa responde à mesma API gravando no armazenamento do app.
+    const nativeFetch = typeof window !== 'undefined' ? (window as { agendaNative?: { dataFetch?: typeof fetch } }).agendaNative?.dataFetch : undefined;
+    this.inner = FileStore.open('./api/dados', nativeFetch ?? fetch.bind(globalThis), () => new IndexedDBStore()).catch((e) => {
       console.warn('Armazenamento em arquivo indisponível; usando o navegador.', e);
       this.reason = 'O servidor local não respondeu. Abra o programa com “npm run dev” para salvar em arquivo.';
       return new IndexedDBStore();

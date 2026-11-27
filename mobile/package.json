@@ -1,0 +1,25 @@
+{
+  "name": "agenda-financas-mobile",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Agenda pessoal e financeira — versão mobile (Capacitor), local e offline.",
+  "scripts": {
+    "build:web": "npm --prefix .. run build && node scripts/prepare-www.cjs",
+    "build": "npm run build:web && npx cap sync android",
+    "apk": "npm run build && cd android && ./gradlew assembleRelease",
+    "ios": "npm run build:web && npx cap sync ios"
+  },
+  "dependencies": {
+    "@capacitor/android": "^8.6.3",
+    "@capacitor/app": "^8.1.2",
+    "@capacitor/browser": "^8.0.5",
+    "@capacitor/core": "^8.6.3",
+    "@capacitor/filesystem": "^8.1.5",
+    "@capacitor/ios": "^8.6.3",
+    "@capacitor/share": "^8.0.3"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.6.3",
+    "esbuild": "^0.25.10"
+  }
+}
