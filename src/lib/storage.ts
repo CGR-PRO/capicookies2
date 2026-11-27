@@ -39,6 +39,10 @@ export interface DataStore {
   clearAll(options?: { keepMedia?: boolean }): Promise<void>;
   /** Onde os dados estão sendo salvos. */
   info?(): Promise<StorageInfo>;
+  /** Substitui todos os itens de uma coleção (restauração parcial de backup). */
+  replaceCollection<C extends CollectionName>(col: C, items: Collections[C][]): Promise<void>;
+  /** Cópia de segurança nomeada (antes de restaurar ou de atualizar a versão). */
+  snapshot?(label: string): Promise<void>;
 }
 
 export type StorageInfo =
@@ -142,6 +146,20 @@ export class IndexedDBStore implements DataStore {
     return { kind: 'browser', reason: 'Somente no navegador.' };
   }
 
+  async replaceCollection<C extends CollectionName>(col: C, items: Collections[C][]): Promise<void> {
+    const db = await this.dbp;
+    const tx = db.transaction(col as any, 'readwrite');
+    await Promise.all([tx.store.clear(), ...items.map((i) => tx.store.put(i as any)), tx.done]);
+  }
+
+  /** No navegador, guarda até 3 cópias (sem fotos/vídeos) no próprio banco. */
+  async snapshot(label: string): Promise<void> {
+    const data: Record<string, unknown> = { label, at: new Date().toISOString(), settings: await this.getKV('settings') };
+    for (const c of COLLECTION_NAMES) if (c !== 'media') data[c] = await this.list(c);
+    const list = ((await this.getKV<unknown[]>('snapshots')) ?? []).slice(-2);
+    await this.setKV('snapshots', [...list, data]);
+  }
+
   /** true se houver algum dado salvo (usado para migrar para o arquivo). */
   async hasData(): Promise<boolean> {
     const db = await this.dbp;
@@ -155,6 +173,8 @@ export class IndexedDBStore implements DataStore {
 export const COLLECTION_NAMES: CollectionName[] = ['categories', 'transactions', 'recurring', 'events', 'media', 'accounts', 'transfers', 'serviceTypes', 'clients', 'services'];
 
 type Op =
+  | { op: 'replaceCol'; col: CollectionName; items: unknown[] }
+  | { op: 'snapshot'; label: string }
   | { op: 'put'; col: CollectionName; item: unknown }
   | { op: 'putMany'; col: CollectionName; items: unknown[] }
   | { op: 'remove'; col: CollectionName; id: string }
@@ -304,6 +324,20 @@ export class FileStore implements DataStore {
   async info(): Promise<StorageInfo> {
     return { kind: 'file', path: this.path, migratedFromBrowser: this.migrated };
   }
+
+  async replaceCollection<C extends CollectionName>(col: C, items: Collections[C][]): Promise<void> {
+    if (col === 'media') {
+      for (const id of Object.keys(this.doc.collections.media)) await this.remove('media', id);
+      for (const m of items) await this.put('media', m as Collections['media']);
+      return;
+    }
+    await this.send([{ op: 'replaceCol', col, items }]);
+    (this.doc.collections as Record<string, Record<string, unknown>>)[col] = Object.fromEntries(items.map((i) => [(i as { id: string }).id, structuredClone(i)]));
+  }
+
+  async snapshot(label: string): Promise<void> {
+    await this.send([{ op: 'snapshot', label }]);
+  }
 }
 
 /**
@@ -345,6 +379,12 @@ class AutoStore implements DataStore {
   }
   clearAll(options?: { keepMedia?: boolean }) {
     return this.inner.then((s) => s.clearAll(options));
+  }
+  replaceCollection<C extends CollectionName>(col: C, items: Collections[C][]) {
+    return this.inner.then((s) => s.replaceCollection(col, items));
+  }
+  snapshot(label: string) {
+    return this.inner.then((s) => s.snapshot?.(label));
   }
   async info(): Promise<StorageInfo> {
     const s = await this.inner;

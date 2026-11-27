@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Download, History, Search } from 'lucide-react';
 import { useData } from '../store/DataProvider';
+import { saveFile } from '../platform';
 import { useFinance, type AccountFilter } from '../store/useFinance';
 import { AccountFilterSelect } from '../components/accounts/AccountFilterSelect';
 import { ledgerBalance } from '../lib/accounts';
@@ -80,12 +81,8 @@ export default function Historico() {
         .map((v) => esc(String(v)))
         .join(';');
     });
-    const blob = new Blob(['﻿' + [header.map(esc).join(';'), ...rows].join('\n')], { type: 'text/csv;charset=utf-8' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `historico-${range.from ?? 'inicio'}-${range.to ?? 'hoje'}.csv`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    const blob = new Blob(['\ufeff' + [header.map(esc).join(';'), ...rows].join('\n')], { type: 'text/csv;charset=utf-8' });
+    void saveFile(`historico-${range.from ?? 'inicio'}-${range.to ?? 'hoje'}.csv`, blob);
   };
 
   const cats = categories.filter((c) => type === 'all' || c.type === type).sort((a, b) => a.name.localeCompare(b.name));

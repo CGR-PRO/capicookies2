@@ -1,7 +1,8 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, Bell, Database, Download, HardDrive, Image, Lock, Palette, Tags, Upload, Wallet } from 'lucide-react';
-import { useData, type BackupFile } from '../store/DataProvider';
+import { Bell, Database, Image, Lock, Palette, Tags, Wallet } from 'lucide-react';
+import { useData } from '../store/DataProvider';
+import { BackupPanel } from '../components/settings/BackupPanel';
 import { useToast } from '../store/ToastProvider';
 import { useAuth } from '../auth/AuthProvider';
 import { useConfirm } from '../components/ui/ConfirmDialog';
@@ -221,87 +222,6 @@ function SecuritySettings() {
   );
 }
 
-function DataSettings() {
-  const { exportBackup, importBackup, resetAll, transactions, events, recurring, storage } = useData();
-  const toast = useToast();
-  const confirm = useConfirm();
-  const fileRef = useRef<HTMLInputElement>(null);
-  const [busy, setBusy] = useState(false);
-
-  const doExport = () => {
-    const blob = new Blob([JSON.stringify(exportBackup(), null, 2)], { type: 'application/json' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `backup-agenda-financas-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-    toast.success('Backup exportado.');
-  };
-
-  const doImport = async (file: File | undefined) => {
-    if (!file) return;
-    try {
-      const data = JSON.parse(await file.text()) as BackupFile;
-      const ok = await confirm({
-        title: 'Restaurar backup?',
-        message: `Os dados atuais serão substituídos por ${data.transactions?.length ?? 0} lançamento(s), ${data.recurring?.length ?? 0} gasto(s) fixo(s) e ${data.events?.length ?? 0} evento(s).`,
-        confirmLabel: 'Restaurar',
-        danger: true,
-      });
-      if (!ok) return;
-      setBusy(true);
-      await importBackup(data);
-      toast.success('Backup restaurado.');
-    } catch (e) {
-      toast.error((e as Error).message.includes('JSON') ? 'Arquivo inválido.' : (e as Error).message);
-    } finally {
-      setBusy(false);
-      if (fileRef.current) fileRef.current.value = '';
-    }
-  };
-
-  const doReset = async () => {
-    const ok = await confirm({
-      title: 'Apagar todos os dados?',
-      message: 'Lançamentos, contas, gastos fixos, eventos, categorias, fundos e configurações serão apagados. Se estiver salvando em arquivo, uma cópia de segurança é guardada na pasta backups antes.',
-      confirmLabel: 'Apagar tudo',
-      danger: true,
-    });
-    if (!ok) return;
-    await resetAll();
-    toast.success('Dados apagados.');
-  };
-
-  return (
-    <div className="form">
-      {storage?.kind === 'file' ? (
-        <p className="status-text status-text--good" role="status">
-          <HardDrive size={14} aria-hidden /> Salvando automaticamente no arquivo <code className="path">{storage.path}</code>. Cópias diárias ficam na pasta <code className="path">backups</code> ao lado dele.
-        </p>
-      ) : (
-        <p className="status-text status-text--warning" role="status">
-          <AlertTriangle size={14} aria-hidden /> Seus dados estão só no armazenamento deste navegador e podem sumir se ele for limpo. {storage?.reason} Enquanto isso, exporte um backup com frequência.
-        </p>
-      )}
-      <p className="muted small">
-        {transactions.length} lançamento(s) · {recurring.length} gasto(s) fixo(s) · {events.length} evento(s). Use o backup para levar seus dados a outro dispositivo.
-      </p>
-      <div className="row gap wrap">
-        <Button icon={<Download size={16} />} onClick={doExport}>
-          Exportar backup
-        </Button>
-        <input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={(e) => doImport(e.target.files?.[0])} />
-        <Button icon={<Upload size={16} />} onClick={() => fileRef.current?.click()} loading={busy}>
-          Restaurar backup
-        </Button>
-        <Button variant="danger" onClick={doReset}>
-          Apagar todos os dados
-        </Button>
-      </div>
-    </div>
-  );
-}
-
 export default function Configuracoes() {
   const { settings, updateSettings, primaryAccount } = useData();
   return (
@@ -347,8 +267,8 @@ export default function Configuracoes() {
           <CategoryManager />
         </GlassCard>
 
-        <GlassCard title="Dados e backup" icon={<Database size={18} />}>
-          <DataSettings />
+        <GlassCard className="span-full" title="Backup e restauração" icon={<Database size={18} />}>
+          <BackupPanel />
         </GlassCard>
       </div>
     </div>

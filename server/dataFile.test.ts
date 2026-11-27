@@ -106,4 +106,21 @@ describe('arquivo de dados', () => {
     expect(() => f.apply([{ op: 'setKV', key: 'a', value: 1 }])).toThrow(/corrompido/);
     expect(fs.readFileSync(path.join(dir, 'agenda-financeira.json'), 'utf8')).toBe('{ quebrado');
   });
+
+  it('substitui uma coleção inteira (restauração parcial) e cria cópia nomeada', async () => {
+    const dir = tmp();
+    const s = await FileStore.open('/api/dados', fakeFetch(new DataFile(dir)));
+    await s.putMany('transactions', [tx('a', 1), tx('b', 2)]);
+    await s.put('clients', { id: 'c1', name: 'Ana', createdAt: '', updatedAt: '' });
+    await s.snapshot('antes-de-restaurar-backup');
+    await s.replaceCollection('transactions', [tx('z', 9)]);
+    const fresh = new DataFile(dir).read();
+    expect(Object.keys(fresh.collections.transactions)).toEqual(['z']);
+    expect(Object.keys(fresh.collections.clients)).toEqual(['c1']);
+    const names = fs.readdirSync(path.join(dir, 'backups'));
+    const snapFile = names.find((n) => n.includes('antes-de-restaurar-backup'))!;
+    expect(snapFile).toBeTruthy();
+    const snap = JSON.parse(fs.readFileSync(path.join(dir, 'backups', snapFile), 'utf8'));
+    expect(Object.keys(snap.collections.transactions).sort()).toEqual(['a', 'b']);
+  });
 });

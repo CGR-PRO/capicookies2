@@ -22,6 +22,8 @@ export interface DataDoc {
 }
 
 export type Op =
+  | { op: 'replaceCol'; col: Col; items: any[] }
+  | { op: 'snapshot'; label: string }
   | { op: 'put'; col: Col; item: any }
   | { op: 'putMany'; col: Col; items: any[] }
   | { op: 'remove'; col: Col; id: string }
@@ -53,6 +55,19 @@ export function applyOp(doc: DataDoc, op: Op): void {
       }
       break;
     }
+    case 'replaceCol': {
+      if (!isCol(op.col) || op.col === 'media' || !Array.isArray(op.items)) throw new Error('Substituição inválida');
+      const next: Record<string, any> = {};
+      for (const it of op.items) {
+        if (!it || typeof it !== 'object' || !validId(it.id)) throw new Error('Registro sem id');
+        next[it.id] = it;
+      }
+      doc.collections[op.col] = next;
+      break;
+    }
+    case 'snapshot':
+      // Tratado em DataFile.apply (cópia do arquivo); não altera os dados.
+      return;
     case 'remove':
       if (!isCol(op.col) || !validId(op.id)) throw new Error('Remoção inválida');
       delete doc.collections[op.col][op.id];
@@ -117,6 +132,8 @@ export class DataFile {
     // Valida em uma cópia: ou todas as operações entram, ou nenhuma.
     const draft: DataDoc = JSON.parse(JSON.stringify(doc));
     if (ops.some((o) => o.op === 'clearAll')) this.backup(true);
+    for (const o of ops) if (o.op === 'snapshot') this.backup(true, o.label);
+    if (ops.every((o) => o.op === 'snapshot')) return;
     for (const op of ops) applyOp(draft, op);
     this.write(draft);
     if (ops.some((o) => o.op === 'clearAll' && !o.keepMedia)) this.clearMediaFiles();
@@ -133,12 +150,13 @@ export class DataFile {
   }
 
   /** Uma cópia por dia (e antes de apagar tudo), mantendo as últimas `keepBackups`. */
-  private backup(force: boolean): void {
+  private backup(force: boolean, label = 'antes-de-apagar'): void {
     if (!this.exists()) return;
     const day = new Date().toISOString().slice(0, 10);
     if (!force && day === this.lastBackupDay) return;
     fs.mkdirSync(this.backupDir, { recursive: true });
-    const name = force ? `agenda-financeira-${new Date().toISOString().replace(/[:.]/g, '-')}-antes-de-apagar.json` : `agenda-financeira-${day}.json`;
+    const safe = label.replace(/[^a-z0-9.-]+/gi, '-').slice(0, 60);
+    const name = force ? `agenda-financeira-${new Date().toISOString().replace(/[:.]/g, '-')}-${safe}.json` : `agenda-financeira-${day}.json`;
     const target = path.join(this.backupDir, name);
     if (force || !fs.existsSync(target)) fs.copyFileSync(this.file, target);
     this.lastBackupDay = day;

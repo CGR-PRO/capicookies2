@@ -1,6 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createStore, newId, type DataStore, type StorageInfo } from '../lib/storage';
 import { useToast } from './ToastProvider';
+import { base64ToBytes, buildBackup, bytesToBase64, isFullBackup, SECTION_COLLECTIONS, type BackupData, type BackupSection, type MediaExport } from '../lib/backup';
+import { APP_VERSION } from '../version';
 import { defaultCategories, mergeSettings } from '../lib/defaults';
 import { todayInTz } from '../lib/dates';
 import { paymentKey } from '../lib/recurrence';
@@ -103,8 +105,9 @@ interface DataApi extends DataState {
   addMedia(file: File): Promise<string>;
   removeMedia(id: string): Promise<void>;
   getMediaBlob(id: string): Promise<Blob | undefined>;
-  exportBackup(): BackupFile;
-  importBackup(data: BackupFile): Promise<void>;
+  /** Monta um backup com as seções escolhidas (fotos/vídeos em "visual"). */
+  exportBackup(sections: BackupSection[]): Promise<BackupData>;
+  restoreBackup(data: BackupData): Promise<void>;
   resetAll(): Promise<void>;
   categoryById(id: string | null | undefined): Category | undefined;
   accountById(id: string | null | undefined): Account | undefined;
@@ -183,6 +186,13 @@ export function DataProvider({ children, store: injected }: { children: ReactNod
       }
       const settings = mergeSettings(savedSettings);
       const storage = (await store.info?.()) ?? null;
+      // Atualização do app: cópia de segurança antes de qualquer migração de dados.
+      const lastVersion = await store.getKV<string>('appVersion');
+      if (lastVersion !== APP_VERSION) {
+        const hasData = savedTransactions.length > 0 || savedAccounts.length > 0 || events.length > 0 || services.length > 0;
+        if (hasData) await store.snapshot?.(`antes-da-versao-${APP_VERSION}${lastVersion ? `-vindo-da-${lastVersion}` : ''}`);
+        await store.setKV('appVersion', APP_VERSION);
+      }
       // Migração segura para contas: cria a Conta Principal com o saldo inicial existente
       // e associa a ela os lançamentos antigos. Nada é apagado; rodar de novo não muda nada.
       const mig = migrateToAccounts(settings, savedAccounts, savedTransactions, savedRecurring, newId, nowIso(), todayInTz(settings.timezone));
@@ -768,43 +778,51 @@ export function DataProvider({ children, store: injected }: { children: ReactNod
 
   const getMediaBlob = useCallback(async (id: string) => (await store.get('media', id))?.blob, [store]);
 
-  const exportBackup = useCallback((): BackupFile => {
-    const s = stateRef.current;
-    return {
-      app: 'agenda-financeira',
-      version: 3,
-      exportedAt: nowIso(),
-      settings: s.settings,
-      categories: s.categories,
-      accounts: s.accounts,
-      transactions: s.transactions,
-      transfers: s.transfers,
-      serviceTypes: s.serviceTypes,
-      clients: s.clients,
-      services: s.services,
-      recurring: s.recurring,
-      events: s.events,
-    };
-  }, []);
+  const exportBackup = useCallback(
+    async (sections: BackupSection[]): Promise<BackupData> => {
+      const st = stateRef.current;
+      let media: MediaExport[] | undefined;
+      if (sections.includes('visual')) {
+        media = [];
+        for (const m of st.media) {
+          const rec = await store.get('media', m.id);
+          if (!rec?.blob?.size) continue;
+          media.push({ id: m.id, name: m.name, type: m.type, size: m.size, createdAt: m.createdAt, data: bytesToBase64(new Uint8Array(await rec.blob.arrayBuffer())) });
+        }
+      }
+      return buildBackup(st, sections, { appVersion: APP_VERSION, media });
+    },
+    [store],
+  );
 
-  const importBackup = useCallback(
-    async (data: BackupFile) => {
-      if (data?.app !== 'agenda-financeira' || !Array.isArray(data.transactions)) throw new Error('Arquivo de backup inválido.');
-      // Fotos e vídeos de fundo não fazem parte do backup: são preservados.
-      await store.clearAll({ keepMedia: true });
-      await store.setKV('seeded', true);
-      const settings = mergeSettings(data.settings);
-      await store.setKV('settings', settings);
-      await store.putMany('categories', data.categories ?? []);
-      // Backups antigos (v1) não têm contas: a migração em load() cria a Conta Principal.
-      await store.putMany('accounts', data.accounts ?? []);
-      await store.putMany('transfers', data.transfers ?? []);
-      await store.putMany('serviceTypes', data.serviceTypes ?? []);
-      await store.putMany('clients', data.clients ?? []);
-      await store.putMany('services', data.services ?? []);
-      await store.putMany('transactions', data.transactions ?? []);
-      await store.putMany('recurring', data.recurring ?? []);
-      await store.putMany('events', data.events ?? []);
+  /**
+   * Restaura um backup. Antes, cria uma cópia de segurança do estado atual.
+   * Backup completo substitui tudo; parcial substitui só as seções que contém.
+   */
+  const restoreBackup = useCallback(
+    async (data: BackupData) => {
+      await store.snapshot?.('antes-de-restaurar-backup');
+      const full = isFullBackup(data);
+      if (full) {
+        await store.clearAll({ keepMedia: !data.media });
+        await store.setKV('seeded', true);
+        await store.setKV('settings', mergeSettings(data.settings));
+        await store.setKV('appVersion', APP_VERSION);
+      }
+      const cols = new Set(data.sections.flatMap((sec) => SECTION_COLLECTIONS[sec]));
+      for (const col of cols) {
+        if (col === 'media') continue;
+        const items = (data as unknown as Record<string, unknown[] | undefined>)[col];
+        if (items) await store.replaceCollection(col, items as never[]);
+      }
+      if (data.media && cols.has('media')) {
+        const recs: MediaRecord[] = data.media.map((m) => ({ id: m.id, name: m.name, type: m.type, size: m.size, createdAt: m.createdAt, blob: new Blob([base64ToBytes(m.data) as BlobPart], { type: m.type }) }));
+        await store.replaceCollection('media', recs);
+      }
+      if (!full && data.sections.includes('visual') && data.settings) {
+        const cur = stateRef.current.settings;
+        await store.setKV('settings', mergeSettings({ ...cur, background: data.settings.background ?? cur.background, theme: data.settings.theme ?? cur.theme, sidebarCollapsed: data.settings.sidebarCollapsed ?? cur.sidebarCollapsed }));
+      }
       await load();
     },
     [store, load],
@@ -845,7 +863,7 @@ export function DataProvider({ children, store: injected }: { children: ReactNod
       removeMedia,
       getMediaBlob,
       exportBackup,
-      importBackup,
+      restoreBackup,
       resetAll,
       categoryById: (id) => (id ? catMap.get(id) : undefined),
       accountById: (id) => (id ? accMap.get(id) : undefined),
@@ -867,7 +885,7 @@ export function DataProvider({ children, store: injected }: { children: ReactNod
       primaryAccount: sorted.find((a) => a.isPrimary) ?? sorted[0] ?? PLACEHOLDER_ACCOUNT,
       activeAccounts: sorted.filter((a) => !a.archived),
     };
-  }, [state, store, saveServiceType, setServiceTypeArchived, moveServiceType, deleteServiceType, saveClient, deleteClient, saveService, duplicateService, setServiceStatus, rescheduleService, deleteService, saveServicePayment, updateSettings, saveCategory, deleteCategory, saveTransaction, deleteTransaction, saveAccount, setAccountArchived, deleteAccount, saveTransfer, deleteTransfer, saveRecurring, deleteRecurring, payOccurrence, saveEvent, deleteEvent, patchEvent, addMedia, removeMedia, getMediaBlob, exportBackup, importBackup, resetAll]);
+  }, [state, store, saveServiceType, setServiceTypeArchived, moveServiceType, deleteServiceType, saveClient, deleteClient, saveService, duplicateService, setServiceStatus, rescheduleService, deleteService, saveServicePayment, updateSettings, saveCategory, deleteCategory, saveTransaction, deleteTransaction, saveAccount, setAccountArchived, deleteAccount, saveTransfer, deleteTransfer, saveRecurring, deleteRecurring, payOccurrence, saveEvent, deleteEvent, patchEvent, addMedia, removeMedia, getMediaBlob, exportBackup, restoreBackup, resetAll]);
 
   return <DataContext.Provider value={api}>{children}</DataContext.Provider>;
 }
