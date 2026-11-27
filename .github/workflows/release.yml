@@ -1,0 +1,130 @@
+# Gera os instaladores e publica um GitHub Release quando uma tag "v*" é enviada
+# (ex.: git tag v2.0.1 && git push origin v2.0.1). Também pode ser rodado à mão.
+#
+# Segredos necessários (Settings → Secrets and variables → Actions):
+#   AGENDA_KEYSTORE_B64      chave de assinatura Android (.jks) em base64
+#   AGENDA_KEYSTORE_PASSWORD senha da chave
+#   AGENDA_KEY_ALIAS         alias (agenda-financas)
+#   AGENDA_KEY_PASSWORD      senha do alias
+# Opcionais para macOS assinado/notarizado: CSC_LINK, CSC_KEY_PASSWORD, APPLE_ID,
+#   APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID. Sem eles, o app do Mac sai sem assinatura.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - name: Instalador Windows
+        working-directory: desktop
+        run: |
+          npm ci
+          npm run dist:win
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: desktop/release/Agenda-Financas-Setup-*-win-x64.exe
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: App macOS (dmg + zip)
+        working-directory: desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: ${{ secrets.CSC_LINK == '' && 'false' || 'true' }}
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+        run: |
+          npm ci
+          npm run dist:mac -- --arm64 --x64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: |
+            desktop/release/*.dmg
+            desktop/release/*-mac-*.zip
+          if-no-files-found: error
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+      - name: Chave de assinatura
+        env:
+          KEYSTORE_B64: ${{ secrets.AGENDA_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then echo "::error::Segredo AGENDA_KEYSTORE_B64 não configurado"; exit 1; fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/agenda.jks"
+          echo "AGENDA_KEYSTORE_FILE=$RUNNER_TEMP/agenda.jks" >> "$GITHUB_ENV"
+      - name: APK assinado
+        working-directory: mobile
+        env:
+          AGENDA_KEYSTORE_PASSWORD: ${{ secrets.AGENDA_KEYSTORE_PASSWORD }}
+          AGENDA_KEY_ALIAS: ${{ secrets.AGENDA_KEY_ALIAS }}
+          AGENDA_KEY_PASSWORD: ${{ secrets.AGENDA_KEY_PASSWORD }}
+        run: |
+          npm ci
+          npm run apk
+          V=$(node -p "require('./package.json').version")
+          cp android/app/build/outputs/apk/release/app-release.apk "agenda-financas-$V.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: mobile/agenda-financas-*.apk
+          if-no-files-found: error
+
+  release:
+    needs: [windows, macos, android]
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist-release
+          merge-multiple: true
+      - name: SHA256SUMS
+        run: |
+          cd dist-release
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Notas da versão
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          awk -v v="## $V" 'index($0,v)==1{p=1;next} /^## /{if(p)exit} p' CHANGELOG.md > notes.md
+          printf '\n---\nConfira o arquivo baixado com o SHA256SUMS.txt (ou em Configurações → Atualizações → Conferir instalador).\n' >> notes.md
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist-release/*
+          body_path: notes.md
+          fail_on_unmatched_files: true

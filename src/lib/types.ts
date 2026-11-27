@@ -158,6 +158,8 @@ export interface Settings {
   sidebarCollapsed: boolean;
   notificationsEnabled: boolean;
   background: BackgroundSettings;
+  /** Repositório do GitHub consultado em "Atualizações" (dono/nome). */
+  updateRepo?: string;
 }
 
 export interface MediaRecord {

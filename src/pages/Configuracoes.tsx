@@ -1,8 +1,9 @@
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { Bell, Database, Image, Lock, Palette, Tags, Wallet } from 'lucide-react';
+import { Bell, Database, RefreshCw, Image, Lock, Palette, Tags, Wallet } from 'lucide-react';
 import { useData } from '../store/DataProvider';
 import { BackupPanel } from '../components/settings/BackupPanel';
+import { UpdatesPanel } from '../components/settings/UpdatesPanel';
 import { useToast } from '../store/ToastProvider';
 import { useAuth } from '../auth/AuthProvider';
 import { useConfirm } from '../components/ui/ConfirmDialog';
@@ -265,6 +266,10 @@ export default function Configuracoes() {
 
         <GlassCard title="Categorias financeiras" icon={<Tags size={18} />}>
           <CategoryManager />
+        </GlassCard>
+
+        <GlassCard className="span-full" title="Atualizações" icon={<RefreshCw size={18} />}>
+          <UpdatesPanel />
         </GlassCard>
 
         <GlassCard className="span-full" title="Backup e restauração" icon={<Database size={18} />}>

@@ -1,13 +1,20 @@
 # Agenda & Finanças
 
-Aplicativo web pessoal para **controle financeiro manual** e **agenda de compromissos**, com interface em
-Glassmorphism (dashboard) e Liquid Glass (barra lateral). Interface em português, responsivo para desktop e celular.
+Aplicativo pessoal e familiar para **controle financeiro manual**, **agenda** e **serviços/clientes**, com interface em
+Glassmorphism (dashboard) e Liquid Glass (barra lateral). Em português, **local e offline** (local-first).
+
+**Versão 2.0** — disponível como:
+- **Desktop Windows** (instalador `.exe`; macOS via GitHub Actions) — pasta [`desktop/`](desktop);
+- **Android** (APK assinado; projeto iOS pronto) — pasta [`mobile/`](mobile);
+- **Navegador** (`npm run dev`) para desenvolvimento.
+
+📘 [Instalação](docs/INSTALACAO.md) · 🔄 [Atualizações](docs/ATUALIZACOES.md) · 💾 [Backup](docs/BACKUP.md) · 🗂️ [Repositórios](docs/REPOSITORIOS.md) · 📝 [Histórico](CHANGELOG.md)
 
 ## Como executar
 
 ```bash
 npm install
-npm run dev        # desenvolvimento em http://localhost:5173
+npm run dev        # desenvolvimento em http://localhost:5173 (dados em dados/agenda-financeira.json)
 npm run build      # gera a versão de produção em dist/
 npm run preview    # serve a versão de produção
 npm test           # testes unitários (saldo, recorrências, fuso horário, câmbio, armazenamento)
@@ -21,6 +28,7 @@ As rotas usam `HashRouter`, então não é preciso configurar o servidor.
 | Seção | O que faz |
 |---|---|
 | **Dashboard** | Filtro por conta (ou todas), saldo disponível e equivalente na moeda secundária, **ganhos do mês** (verde), **gastos do mês** (vermelho) e **resultado líquido** (sobrou/faltou) com seletor de mês e ano, seção **Minhas Contas** (principal, secundárias e total consolidado), vencimentos em aberto, gráficos de entradas × despesas e evolução do saldo, próximos vencimentos, últimas movimentações, próximos compromissos e despesas por categoria. |
+| **Meus Serviços** | Serviços com cliente, tipo (categorias próprias), data/horário, valor, moeda, forma e data prevista de pagamento; status do serviço e do pagamento (pendente, parcial, pago, atrasado — calculado); criar, editar, duplicar, reagendar e excluir; clientes; filtros, pesquisa e indicadores (agendados, concluídos, cancelados, previsto, recebido, a receber, atrasados, próximos). **Registrar pagamento** integral ou parcial cria uma entrada vinculada (com correção e estorno, sem duplicar). Serviços aparecem na agenda e no dashboard. |
 | **Agenda** | Calendário mensal, semanal e diário; compromissos e tarefas; lembretes; marcar tarefas como concluídas; fuso horário configurável (padrão `Europe/Dublin`). |
 | **Contas** | Contas manuais (Conta Principal, secundárias, reserva, dinheiro em espécie…) com nome, saldo inicial, moeda, cor e ícone; histórico individual com saldo após cada movimento; transferências entre contas; editar, arquivar e reativar (excluir só contas sem movimentações). |
 | **Entradas / Despesas** | Registrar, editar e excluir lançamentos em uma conta (inclusive em datas anteriores), filtro por conta, mês, categoria e busca. |
@@ -32,6 +40,8 @@ As rotas usam `HashRouter`, então não é preciso configurar o servidor.
 ### Regras financeiras
 
 - O saldo **nunca é armazenado**: o de cada conta é sempre `saldo inicial + entradas − despesas + transferências recebidas − enviadas`.
+- **Lançamentos retroativos** (data anterior a hoje, no fuso configurado) entram no histórico e nos relatórios do mês, mas **não alteram o saldo atual**. Lançamentos de hoje alteram; futuros só no dia. Cada lançamento grava `affectsBalance`/`balanceDate` na criação, e a edição respeita esse efeito — a passagem dos dias nunca muda o saldo indevidamente.
+- Serviços **não** são receita: só o pagamento registrado vira entrada.
   Assim, editar ou excluir um lançamento recalcula tudo automaticamente, sem duplicações.
 - Valores são guardados em **centavos inteiros** (sem erros de arredondamento).
 - Todos os campos monetários usam máscara automática: digita-se só números e a vírgula entra sozinha (`12345` → `€ 123,45`), com teclado numérico no celular.
@@ -48,6 +58,10 @@ src/
   lib/           Lógica pura e testada (sem React)
     finance.ts     resumos mensais, filtros
     accounts.ts    contas, transferências, consolidação, histórico e migração
+    services.ts    Meus Serviços: status de pagamento, agenda, indicadores, filtros
+    backup.ts      backups por seção, criptografia (AES-GCM), leitura de formatos antigos
+    updates.ts     verificação de versões no GitHub e conferência SHA-256
+    dataDoc.ts     formato e operações do arquivo de dados (servidor, desktop e celular)
     recurrence.ts  vencimentos e situação dos gastos fixos
     dates.ts       datas de calendário e conversão de fuso horário
     currency.ts    serviço de câmbio com provedores de reserva
@@ -62,6 +76,10 @@ src/
     agenda/      Formulário de eventos e visualizações do calendário
     settings/    Configuração de fundo
   pages/         Uma página por seção, carregada sob demanda
+server/          API local de dados do `npm run dev` (arquivo JSON + cópias)
+desktop/         Electron: protocolo app://agenda, instalador NSIS, ícone
+mobile/          Capacitor: projetos Android e iOS e a ponte nativa de dados
+docs/            Manuais (instalação, atualizações, backup, repositórios)
 ```
 
 ### Persistência e segurança
