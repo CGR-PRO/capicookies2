@@ -2909,3 +2909,19 @@ code.path {
     border: 1px solid CanvasText;
   }
 }
+
+/* Etiqueta de efeito no saldo (retroativo / futuro) */
+.tx-effect {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 8px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  vertical-align: 1px;
+  color: var(--text-secondary);
+  background: var(--accent-soft);
+  white-space: nowrap;
+}

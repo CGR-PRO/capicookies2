@@ -38,15 +38,15 @@ describe('money', () => {
 describe('saldo', () => {
   it('entradas somam e despesas subtraem', () => {
     const list = [tx({ type: 'income', amount: 5000 }), tx({ type: 'expense', amount: 1200 })];
-    expect(computeBalance(1000, list)).toBe(4800);
+    expect(computeBalance(1000, list, '2026-12-31')).toBe(4800);
   });
   it('editar/excluir recalcula sem duplicar (saldo é derivado)', () => {
     const a = tx({ id: 'a', type: 'income', amount: 5000 });
     let list = [a];
     list = list.map((t) => (t.id === 'a' ? { ...t, amount: 3000 } : t));
-    expect(computeBalance(0, list)).toBe(3000);
+    expect(computeBalance(0, list, '2026-12-31')).toBe(3000);
     list = list.filter((t) => t.id !== 'a');
-    expect(computeBalance(0, list)).toBe(0);
+    expect(computeBalance(0, list, '2026-12-31')).toBe(0);
   });
   it('resumo mensal e série', () => {
     const list = [tx({ type: 'income', amount: 1000, date: '2026-10-05' }), tx({ amount: 300, date: '2026-11-02' })];
@@ -85,7 +85,7 @@ describe('recorrência', () => {
     expect(map['2026-10-10']).toBe('paid');
     expect(map['2026-11-10']).toBe('overdue');
     expect(map['2026-12-10']).toBe('pending');
-    expect(computeBalance(100000, [pay])).toBe(10000);
+    expect(computeBalance(100000, [pay], '2026-12-31')).toBe(10000);
   });
   it('gasto inativo não gera novas pendências mas mantém pagas', () => {
     const r = { ...rec, firstDue: '2026-10-10', active: false };
@@ -186,8 +186,8 @@ describe('máscara monetária', () => {
   it('lançamentos exatos: +123,45 e −12,30', () => {
     const inc = tx({ type: 'income', amount: digitsToCents('12345')! });
     const exp = tx({ type: 'expense', amount: digitsToCents('1230')! });
-    expect(computeBalance(100000, [inc]) - 100000).toBe(12345);
-    expect(computeBalance(100000, [inc, exp])).toBe(100000 + 12345 - 1230);
+    expect(computeBalance(100000, [inc], '2026-12-31') - 100000).toBe(12345);
+    expect(computeBalance(100000, [inc, exp], '2026-12-31')).toBe(100000 + 12345 - 1230);
   });
   it('editar um valor não o multiplica nem divide', () => {
     const t = tx({ id: 'a', type: 'income', amount: 12345 });

@@ -63,6 +63,16 @@ export interface Transaction {
   recurringId?: string;
   /** Data de vencimento (YYYY-MM-DD) da ocorrência paga. */
   recurringDue?: string;
+  /**
+   * Se o lançamento altera o saldo da conta. Definido na criação e mantido depois:
+   * lançamentos do dia (ou futuros) alteram; retroativos (data anterior a hoje) não.
+   */
+  affectsBalance?: boolean;
+  /** Data (YYYY-MM-DD) a partir da qual altera o saldo; futuros só alteram ao chegar o dia. */
+  balanceDate?: string;
+  /** Pagamento de um serviço (Meus Serviços). */
+  serviceId?: string;
+  paymentMethod?: string;
   createdAt: string;
   updatedAt: string;
 }

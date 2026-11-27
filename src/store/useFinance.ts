@@ -24,7 +24,7 @@ export interface FinanceView {
  * principal com a cotação mais recente obtida nesta sessão (sem histórico de cotações).
  */
 export function useFinance() {
-  const { accounts, transactions, transfers, settings, accountById } = useData();
+  const { accounts, transactions, transfers, settings, accountById, today } = useData();
   const { accountQuotes } = useRates();
   const primary = settings.primaryCurrency;
 
@@ -42,7 +42,7 @@ export function useFinance() {
     [toPrimary, accountById, primary],
   );
 
-  const balances = useMemo(() => accountBalances(accounts, transactions, transfers), [accounts, transactions, transfers]);
+  const balances = useMemo(() => accountBalances(accounts, transactions, transfers, today), [accounts, transactions, transfers, today]);
 
   const consolidated = useMemo(() => {
     let total = 0;
@@ -69,7 +69,7 @@ export function useFinance() {
       const conv = single ? identity : convAll;
       const ids = new Set(accs.map((a) => a.id));
       const tx = viewTransactions(transactions, ids, conv);
-      const ledger = buildLedger(accs, transactions, transfers, conv);
+      const ledger = buildLedger(accs, transactions, transfers, today, conv);
       const missingIds = new Set([...tx.missing, ...ledger.missing]);
       return {
         currency: single ? single.currency : primary,
@@ -79,7 +79,7 @@ export function useFinance() {
         missing: accs.filter((a) => missingIds.has(a.id)),
       };
     },
-    [accountById, accounts, convAll, transactions, transfers, primary],
+    [accountById, accounts, convAll, transactions, transfers, primary, today],
   );
 
   /** Lançamentos originais (valor na moeda da conta) — use em listas e edição, nunca o convertido. */

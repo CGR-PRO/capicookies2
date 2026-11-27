@@ -7,7 +7,8 @@ import { useData } from '../../store/DataProvider';
 import { useToast } from '../../store/ToastProvider';
 import { MoneyInput } from '../ui/MoneyInput';
 import { AccountSelect } from '../accounts/AccountSelect';
-import { isValidDateStr } from '../../lib/dates';
+import { formatDate, formatMonth, isValidDateStr } from '../../lib/dates';
+import { balanceDateOf, effectForEdit, effectForNew } from '../../lib/finance';
 import type { Transaction, TxType } from '../../lib/types';
 
 interface Props {
@@ -54,6 +55,20 @@ export function TransactionForm({ open, onClose, editing, defaultType = 'expense
   }, [open, editing, defaultType, today]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const currency = accountById(accountId)?.currency ?? primaryAccount.currency;
+
+  /** Explica se o lançamento vai (ou não) alterar o saldo, pela regra de retroativos. */
+  const effectHint = (() => {
+    if (!isValidDateStr(date)) return 'Pode ser uma data anterior.';
+    const eff = editing ? effectForEdit(editing, date, today) : effectForNew(date, today);
+    const bd = balanceDateOf({ date, ...eff });
+    if (bd === null) {
+      return editing && editing.affectsBalance === false
+        ? `Lançamento retroativo: continua fora do saldo atual (entra nos relatórios de ${formatMonth(date.slice(0, 7))}).`
+        : `Data anterior a hoje: entra nos relatórios de ${formatMonth(date.slice(0, 7))}, mas não altera o saldo atual.`;
+    }
+    if (bd > today) return `Data futura: altera o saldo só em ${formatDate(bd)}.`;
+    return editing ? 'Este lançamento já altera o saldo da conta.' : 'Lançamento de hoje: altera o saldo da conta.';
+  })();
 
   const cats = categories.filter((c) => c.type === type).sort((a, b) => a.name.localeCompare(b.name));
 
@@ -138,7 +153,7 @@ export function TransactionForm({ open, onClose, editing, defaultType = 'expense
           <Field label={`Valor (${currency})`} error={errors.amount} required>
             <MoneyInput currency={currency} value={amount} onChange={setAmount} />
           </Field>
-          <Field label="Data" error={errors.date} required hint="Pode ser uma data anterior.">
+          <Field label="Data" error={errors.date} required hint={effectHint}>
             <input className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
           </Field>
         </FormRow>

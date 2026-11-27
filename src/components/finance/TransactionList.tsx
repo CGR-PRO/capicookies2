@@ -1,4 +1,5 @@
-import { Pencil, Repeat, Trash2 } from 'lucide-react';
+import { CalendarClock, Pencil, Repeat, Trash2, Undo2 } from 'lucide-react';
+import { balanceDateOf } from '../../lib/finance';
 import { useData } from '../../store/DataProvider';
 import { useToast } from '../../store/ToastProvider';
 import { useConfirm } from '../ui/ConfirmDialog';
@@ -15,7 +16,7 @@ interface Props {
 }
 
 export function TransactionList({ items, onEdit, compact, showActions = true }: Props) {
-  const { categoryById, accountById, accounts, primaryAccount, deleteTransaction } = useData();
+  const { categoryById, accountById, accounts, primaryAccount, deleteTransaction, today } = useData();
   const showAccount = accounts.length > 1;
   const cur = (t: Transaction) => accountById(t.accountId)?.currency ?? primaryAccount.currency;
   const toast = useToast();
@@ -26,7 +27,7 @@ export function TransactionList({ items, onEdit, compact, showActions = true }: 
       title: 'Excluir lançamento?',
       message: (
         <>
-          <strong>{t.description}</strong> ({formatMoney(t.amount, cur(t))}) será removido e o saldo da conta recalculado.
+          <strong>{t.description}</strong> ({formatMoney(t.amount, cur(t))}) será removido{t.affectsBalance === false ? ' dos relatórios (ele não alterava o saldo).' : ' e o saldo da conta recalculado.'}
           {t.recurringId && ' O vencimento do gasto fixo voltará a ficar pendente.'}
         </>
       ),
@@ -47,6 +48,7 @@ export function TransactionList({ items, onEdit, compact, showActions = true }: 
       {items.map((t) => {
         const cat = categoryById(t.categoryId);
         const acc = accountById(t.accountId);
+        const bd = balanceDateOf(t);
         const sign = t.type === 'income' ? '+' : '−';
         return (
           <li key={t.id} className="tx-row">
@@ -55,6 +57,16 @@ export function TransactionList({ items, onEdit, compact, showActions = true }: 
               <span className="tx-row__desc">
                 {t.description}
                 {t.recurringId && <Repeat size={13} className="tx-row__tag" aria-label="Gasto fixo" />}
+                {bd === null && (
+                  <span className="tx-effect" title="Lançamento retroativo: entra nos relatórios do mês, mas não altera o saldo atual.">
+                    <Undo2 size={12} aria-hidden /> fora do saldo
+                  </span>
+                )}
+                {bd !== null && bd > today && (
+                  <span className="tx-effect" title={`Altera o saldo em ${formatDate(bd)}.`}>
+                    <CalendarClock size={12} aria-hidden /> no saldo em {formatDate(bd, { year: false })}
+                  </span>
+                )}
               </span>
               <span className="tx-row__meta">
                 {formatDate(t.date)} · {cat?.name ?? 'Sem categoria'}

@@ -19,7 +19,7 @@ import type { Account, Transaction, Transfer } from '../lib/types';
 const PAGE = 40;
 
 export default function Contas() {
-  const { accounts, activeAccounts, transactions, transfers, recurring, settings, accountById, primaryAccount, setAccountArchived, deleteAccount, deleteTransfer } = useData();
+  const { today, accounts, activeAccounts, transactions, transfers, recurring, settings, accountById, primaryAccount, setAccountArchived, deleteAccount, deleteTransfer } = useData();
   const { balances, toPrimary, consolidated } = useFinance();
   const toast = useToast();
   const confirm = useConfirm();
@@ -31,7 +31,7 @@ export default function Contas() {
 
   const archived = accounts.filter((a) => a.archived);
   const selected = accountById(selectedId) ?? primaryAccount;
-  const history = useMemo(() => accountHistory(selected, transactions, transfers), [selected, transactions, transfers]);
+  const history = useMemo(() => accountHistory(selected, transactions, transfers, today), [selected, transactions, transfers, today]);
   const cur = settings.primaryCurrency;
 
   const archive = async (a: Account, value: boolean) => {
@@ -205,6 +205,8 @@ export default function Contas() {
                       <span className="tx-row__meta">
                         {formatDate(r.date)} · {meta.label}
                         {other && (r.kind === 'transfer-in' ? ` de ${other.name}` : ` para ${other.name}`)}
+                        {r.effect === 'retro' && <span className="tx-effect">fora do saldo (retroativo)</span>}
+                        {r.effect === 'future' && <span className="tx-effect">altera o saldo no dia</span>}
                       </span>
                     </div>
                     <span className="history-amounts">

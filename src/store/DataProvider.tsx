@@ -4,10 +4,11 @@ import { useToast } from './ToastProvider';
 import { defaultCategories, mergeSettings } from '../lib/defaults';
 import { todayInTz } from '../lib/dates';
 import { paymentKey } from '../lib/recurrence';
+import { effectForEdit, effectForNew } from '../lib/finance';
 import { accountHasMovements, migrateToAccounts, sortAccounts, validateTransfer } from '../lib/accounts';
 import type { Account, AgendaEvent, Category, MediaRecord, RecurringExpense, Settings, Transaction, Transfer } from '../lib/types';
 
-export type TransactionInput = Omit<Transaction, 'id' | 'createdAt' | 'updatedAt'> & { id?: string };
+export type TransactionInput = Omit<Transaction, 'id' | 'createdAt' | 'updatedAt' | 'affectsBalance' | 'balanceDate'> & { id?: string };
 export type CategoryInput = Omit<Category, 'id' | 'createdAt'> & { id?: string };
 export type RecurringInput = Omit<RecurringExpense, 'id' | 'createdAt' | 'updatedAt'> & { id?: string };
 export type AccountInput = Omit<Account, 'id' | 'createdAt' | 'updatedAt' | 'isPrimary' | 'archived' | 'order'> & { id?: string };
@@ -141,7 +142,7 @@ export function DataProvider({ children, store: injected }: { children: ReactNod
       const storage = (await store.info?.()) ?? null;
       // Migração segura para contas: cria a Conta Principal com o saldo inicial existente
       // e associa a ela os lançamentos antigos. Nada é apagado; rodar de novo não muda nada.
-      const mig = migrateToAccounts(settings, savedAccounts, savedTransactions, savedRecurring, newId, nowIso());
+      const mig = migrateToAccounts(settings, savedAccounts, savedTransactions, savedRecurring, newId, nowIso(), todayInTz(settings.timezone));
       if (mig.created) await store.put('accounts', mig.created);
       if (mig.transactions.length) await store.putMany('transactions', mig.transactions);
       if (mig.recurring.length) await store.putMany('recurring', mig.recurring);
@@ -245,8 +246,13 @@ export function DataProvider({ children, store: injected }: { children: ReactNod
       if (!stateRef.current.accounts.some((a) => a.id === input.accountId)) throw new Error('Selecione uma conta válida.');
       const existing = input.id ? stateRef.current.transactions.find((t) => t.id === input.id) : undefined;
       const now = nowIso();
+      // "Hoje" no fuso configurado decide se o lançamento altera o saldo (retroativos não alteram).
+      const today = todayInTz(stateRef.current.settings.timezone);
+      const effect = existing ? effectForEdit(existing, input.date, today) : effectForNew(input.date, today);
+      const { affectsBalance: _a, balanceDate: _b, ...clean } = input as TransactionInput & Partial<Transaction>;
       const tx: Transaction = {
-        ...input,
+        ...clean,
+        ...effect,
         description: input.description.trim(),
         id: existing?.id ?? newId(),
         createdAt: existing?.createdAt ?? now,

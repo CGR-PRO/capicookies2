@@ -2,11 +2,12 @@
  * Contas, transferências e consolidação — lógica pura (sem React), coberta por testes.
  *
  * Regras:
- * - Saldo de uma conta = saldo inicial + entradas − despesas + transferências recebidas − enviadas.
+ * - Saldo de uma conta = saldo inicial + entradas − despesas + transferências recebidas − enviadas,
+ *   considerando só lançamentos que alteram o saldo (retroativos não alteram; futuros só no dia).
  * - Transferências nunca são entradas nem despesas: não entram no resultado mensal.
  * - O saldo nunca é armazenado; é sempre derivado (editar/excluir recalcula sem duplicar).
  */
-import { signed } from './finance';
+import { balanceDateOf, countsForBalance, signed } from './finance';
 import type { Account, RecurringExpense, Settings, Transaction, Transfer } from './types';
 
 export const PRIMARY_ACCOUNT_NAME = 'Conta Principal';
@@ -39,7 +40,7 @@ export interface Ledger {
  * Movimentações que afetam o saldo de um conjunto de contas.
  * Para uma conta só, use `identity`; para várias moedas, um conversor para a moeda principal.
  */
-export function buildLedger(accounts: Account[], transactions: Transaction[], transfers: Transfer[], conv: Converter = identity): Ledger {
+export function buildLedger(accounts: Account[], transactions: Transaction[], transfers: Transfer[], today: string, conv: Converter = identity): Ledger {
   const ids = new Set(accounts.map((a) => a.id));
   const missing = new Set<string>();
   let initial = 0;
@@ -55,8 +56,13 @@ export function buildLedger(accounts: Account[], transactions: Transaction[], tr
     if (v === null) missing.add(accountId);
     else entries.push({ date, delta: v });
   };
-  for (const t of transactions) if (ids.has(t.accountId)) add(t.date, signed(t), t.accountId);
+  for (const t of transactions) {
+    if (!ids.has(t.accountId)) continue;
+    const d = balanceDateOf(t);
+    if (d !== null && d <= today) add(d, signed(t), t.accountId);
+  }
   for (const tr of transfers) {
+    if (tr.date > today) continue; // transferências futuras só valem no dia
     if (ids.has(tr.fromAccountId)) add(tr.date, -tr.amount, tr.fromAccountId);
     if (ids.has(tr.toAccountId)) add(tr.date, tr.toAmount, tr.toAccountId);
   }
@@ -64,7 +70,7 @@ export function buildLedger(accounts: Account[], transactions: Transaction[], tr
   if (missing.size) {
     const rest = accounts.filter((a) => !missing.has(a.id));
     if (rest.length === accounts.length) return { initial, entries, missing: [...missing] };
-    const again = buildLedger(rest, transactions, transfers, conv);
+    const again = buildLedger(rest, transactions, transfers, today, conv);
     return { ...again, missing: [...new Set([...missing, ...again.missing])] };
   }
   return { initial, entries, missing: [] };
@@ -78,14 +84,15 @@ export function ledgerBalance(ledger: Ledger, upTo?: string): number {
 }
 
 /** Saldo exato de uma conta, na moeda da própria conta. */
-export function accountBalance(account: Account, transactions: Transaction[], transfers: Transfer[], upTo?: string): number {
-  return ledgerBalance(buildLedger([account], transactions, transfers), upTo);
+export function accountBalance(account: Account, transactions: Transaction[], transfers: Transfer[], today: string, upTo?: string): number {
+  return ledgerBalance(buildLedger([account], transactions, transfers, today), upTo);
 }
 
-export function accountBalances(accounts: Account[], transactions: Transaction[], transfers: Transfer[]): Map<string, number> {
+export function accountBalances(accounts: Account[], transactions: Transaction[], transfers: Transfer[], today: string): Map<string, number> {
   const map = new Map<string, number>(accounts.map((a) => [a.id, a.initialBalance]));
-  for (const t of transactions) if (map.has(t.accountId)) map.set(t.accountId, map.get(t.accountId)! + signed(t));
+  for (const t of transactions) if (map.has(t.accountId) && countsForBalance(t, today)) map.set(t.accountId, map.get(t.accountId)! + signed(t));
   for (const tr of transfers) {
+    if (tr.date > today) continue;
     if (map.has(tr.fromAccountId)) map.set(tr.fromAccountId, map.get(tr.fromAccountId)! - tr.amount);
     if (map.has(tr.toAccountId)) map.set(tr.toAccountId, map.get(tr.toAccountId)! + tr.toAmount);
   }
@@ -160,6 +167,8 @@ export function migrateToAccounts(
   recurring: RecurringExpense[],
   makeId: () => string,
   now: string,
+  /** Hoje no fuso configurado: lançamentos antigos passam a ter o efeito gravado sem mudar o saldo. */
+  today: string = now.slice(0, 10),
 ): MigrationResult {
   let list = accounts;
   let created: Account | null = null;
@@ -189,7 +198,20 @@ export function migrateToAccounts(
   }
   const ids = new Set(list.map((a) => a.id));
   const pid = primary.id;
-  const txs = transactions.filter((t) => !t.accountId || !ids.has(t.accountId)).map((t) => ({ ...t, accountId: pid }));
+  // v1 → v2: associa à Conta Principal os lançamentos sem conta.
+  // v2 → v2.0 (retroativos): lançamentos anteriores à regra já alteravam o saldo; ficam
+  // marcados como "alteram desde hoje ou antes", preservando exatamente o saldo atual.
+  const txs: Transaction[] = [];
+  for (const t of transactions) {
+    const needsAccount = !t.accountId || !ids.has(t.accountId);
+    const needsEffect = t.affectsBalance === undefined;
+    if (!needsAccount && !needsEffect) continue;
+    txs.push({
+      ...t,
+      ...(needsAccount ? { accountId: pid } : {}),
+      ...(needsEffect ? { affectsBalance: true, balanceDate: t.date < today ? t.date : today } : {}),
+    });
+  }
   const recs = recurring.filter((r) => r.accountId !== undefined && !ids.has(r.accountId)).map((r) => ({ ...r, accountId: pid }));
   return { accounts: list, created, transactions: txs, recurring: recs, primaryId: pid };
 }
@@ -209,31 +231,34 @@ export interface HistoryRow {
   counterpartId?: string;
   /** Saldo da conta logo após este movimento. */
   balanceAfter: number;
+  /** 'counted' altera o saldo; 'retro' não altera (retroativo); 'future' alterará na data. */
+  effect: 'counted' | 'retro' | 'future';
 }
 
 /** Histórico individual de uma conta (mais recente primeiro), com o saldo após cada movimento. */
-export function accountHistory(account: Account, transactions: Transaction[], transfers: Transfer[]): HistoryRow[] {
+export function accountHistory(account: Account, transactions: Transaction[], transfers: Transfer[], today: string): HistoryRow[] {
   const rows: Omit<HistoryRow, 'balanceAfter'>[] = [];
   const created: Record<string, string> = {};
   for (const t of transactions) {
     if (t.accountId !== account.id) continue;
-    rows.push({ key: `t-${t.id}`, kind: t.type, date: t.date, delta: signed(t), description: t.description, transaction: t });
+    const bd = balanceDateOf(t);
+    rows.push({ key: `t-${t.id}`, kind: t.type, date: t.date, delta: signed(t), description: t.description, transaction: t, effect: bd === null ? 'retro' : bd <= today ? 'counted' : 'future' });
     created[`t-${t.id}`] = t.createdAt;
   }
   for (const tr of transfers) {
     if (tr.fromAccountId === account.id) {
-      rows.push({ key: `o-${tr.id}`, kind: 'transfer-out', date: tr.date, delta: -tr.amount, description: tr.description, transfer: tr, counterpartId: tr.toAccountId });
+      rows.push({ key: `o-${tr.id}`, kind: 'transfer-out', date: tr.date, delta: -tr.amount, description: tr.description, transfer: tr, counterpartId: tr.toAccountId, effect: tr.date <= today ? 'counted' : 'future' });
       created[`o-${tr.id}`] = tr.createdAt;
     }
     if (tr.toAccountId === account.id) {
-      rows.push({ key: `i-${tr.id}`, kind: 'transfer-in', date: tr.date, delta: tr.toAmount, description: tr.description, transfer: tr, counterpartId: tr.fromAccountId });
+      rows.push({ key: `i-${tr.id}`, kind: 'transfer-in', date: tr.date, delta: tr.toAmount, description: tr.description, transfer: tr, counterpartId: tr.fromAccountId, effect: tr.date <= today ? 'counted' : 'future' });
       created[`i-${tr.id}`] = tr.createdAt;
     }
   }
   rows.sort((a, b) => (a.date === b.date ? created[a.key].localeCompare(created[b.key]) : a.date < b.date ? -1 : 1));
   let running = account.initialBalance;
   const out = rows.map((r) => {
-    running += r.delta;
+    if (r.effect === 'counted') running += r.delta;
     return { ...r, balanceAfter: running };
   });
   return out.reverse();
