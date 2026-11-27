@@ -11,6 +11,9 @@ interface ModalProps {
   size?: 'sm' | 'md' | 'lg';
 }
 
+/** Pilha de modais abertos: só o de cima responde ao teclado (permite modal sobre modal). */
+const stack: symbol[] = [];
+
 export function Modal({ open, title, onClose, children, footer, size = 'md' }: ModalProps) {
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
@@ -18,11 +21,14 @@ export function Modal({ open, title, onClose, children, footer, size = 'md' }: M
 
   useEffect(() => {
     if (!open) return;
+    const me = Symbol('modal');
+    stack.push(me);
     lastFocus.current = document.activeElement as HTMLElement;
     const panel = panelRef.current;
     const first = panel?.querySelector<HTMLElement>('input, select, textarea, button:not(.modal__close)');
     (first ?? panel)?.focus();
     const onKey = (e: KeyboardEvent) => {
+      if (stack[stack.length - 1] !== me) return;
       if (e.key === 'Escape') onClose();
       if (e.key === 'Tab' && panel) {
         const items = [...panel.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])')];
@@ -42,7 +48,8 @@ export function Modal({ open, title, onClose, children, footer, size = 'md' }: M
     document.body.classList.add('modal-open');
     return () => {
       document.removeEventListener('keydown', onKey);
-      document.body.classList.remove('modal-open');
+      stack.splice(stack.indexOf(me), 1);
+      if (!stack.length) document.body.classList.remove('modal-open');
       lastFocus.current?.focus?.();
     };
   }, [open, onClose]);

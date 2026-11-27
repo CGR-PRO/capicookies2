@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-export const COLLECTIONS = ['categories', 'transactions', 'recurring', 'events', 'media', 'accounts', 'transfers'] as const;
+export const COLLECTIONS = ['categories', 'transactions', 'recurring', 'events', 'media', 'accounts', 'transfers', 'serviceTypes', 'clients', 'services'] as const;
 export type Col = (typeof COLLECTIONS)[number];
 
 export interface DataDoc {

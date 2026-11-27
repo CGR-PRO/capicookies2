@@ -1,5 +1,8 @@
 import { useMemo, useState } from 'react';
-import { CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Circle, ListTodo, Plus } from 'lucide-react';
+import { Briefcase, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Circle, ListTodo, Plus } from 'lucide-react';
+import { ServiceForm } from '../components/services/ServiceForm';
+import { isServiceEvent, serviceIdFromEvent, serviceToEvent } from '../lib/services';
+import type { ServiceJob } from '../lib/types';
 import { useData } from '../store/DataProvider';
 import { useToast } from '../store/ToastProvider';
 import { GlassCard, PageHeader, Segmented, EmptyState } from '../components/ui/Glass';
@@ -12,13 +15,30 @@ import type { AgendaEvent, EventKind } from '../lib/types';
 type View = 'month' | 'week' | 'day';
 
 export default function Agenda() {
-  const { events, today, settings, setEventDone } = useData();
+  const { events: ownEvents, services, today, settings, setEventDone, clientById, serviceTypeById } = useData();
   const toast = useToast();
   const tz = settings.timezone;
   const [view, setView] = useState<View>(() => (typeof window !== 'undefined' && window.innerWidth < 720 ? 'day' : 'month'));
   const [anchor, setAnchor] = useState(today);
   const [form, setForm] = useState<{ open: boolean; editing: AgendaEvent | null; date?: string; time?: string; kind?: EventKind }>({ open: false, editing: null });
   const [taskFilter, setTaskFilter] = useState<'pending' | 'done'>('pending');
+  const [serviceForm, setServiceForm] = useState<{ open: boolean; editing: ServiceJob | null; date?: string; time?: string }>({ open: false, editing: null });
+  const [showServices, setShowServices] = useState(true);
+
+  // Serviços aparecem no calendário automaticamente (derivados do próprio serviço: sem duplicar registros).
+  const serviceEvents = useMemo(
+    () => (showServices ? services.map((s) => serviceToEvent(s, tz, { clientName: clientById(s.clientId)?.name, type: serviceTypeById(s.typeId) ?? undefined })) : []),
+    [services, tz, clientById, serviceTypeById, showServices],
+  );
+  const events = useMemo(() => [...ownEvents, ...serviceEvents], [ownEvents, serviceEvents]);
+  const openEvent = (ev: AgendaEvent) => {
+    if (isServiceEvent(ev)) {
+      const sv = services.find((s) => s.id === serviceIdFromEvent(ev));
+      if (sv) setServiceForm({ open: true, editing: sv });
+      return;
+    }
+    setForm({ open: true, editing: ev });
+  };
 
   const move = (dir: number) => {
     if (view === 'month') setAnchor(addMonths(anchor, dir));
@@ -48,11 +68,11 @@ export default function Agenda() {
 
   const tasks = useMemo(
     () =>
-      events
+      ownEvents
         .filter((e) => e.kind === 'task' && (taskFilter === 'done' ? e.done : !e.done))
         .sort((a, b) => (taskFilter === 'done' ? b.start.localeCompare(a.start) : a.start.localeCompare(b.start)))
         .slice(0, 30),
-    [events, taskFilter],
+    [ownEvents, taskFilter],
   );
 
   const selectedDayEvents = groupByDay(events, tz).get(anchor) ?? [];
@@ -67,7 +87,7 @@ export default function Agenda() {
       setView('day');
     },
     onCreate: (d: string, t?: string) => setForm({ open: true, editing: null, date: d, time: t }),
-    onOpen: (ev: AgendaEvent) => setForm({ open: true, editing: ev }),
+    onOpen: openEvent,
     onToggleDone: toggleDone,
   };
 
@@ -78,6 +98,9 @@ export default function Agenda() {
         subtitle={`Compromissos e tarefas · fuso ${tz}`}
         actions={
           <>
+            <Button icon={<Briefcase size={18} />} onClick={() => setServiceForm({ open: true, editing: null, date: anchor })}>
+              Serviço
+            </Button>
             <Button icon={<ListTodo size={18} />} onClick={() => setForm({ open: true, editing: null, date: anchor, kind: 'task' })}>
               Tarefa
             </Button>
@@ -105,6 +128,9 @@ export default function Agenda() {
                 Hoje
               </Button>
             </div>
+            <label className="svc-toggle">
+              <input type="checkbox" checked={showServices} onChange={(e) => setShowServices(e.target.checked)} /> Serviços
+            </label>
             <Segmented
               size="sm"
               label="Visualização"
@@ -140,8 +166,11 @@ export default function Agenda() {
                         {e.done ? <CheckCircle2 size={18} /> : <Circle size={18} />}
                       </button>
                     )}
-                    <button className={`event-row__main${e.done ? ' is-done' : ''}`} onClick={() => setForm({ open: true, editing: e })}>
-                      <span className="event-row__title">{e.title}</span>
+                    <button className={`event-row__main${e.done ? ' is-done' : ''}`} onClick={() => openEvent(e)}>
+                      <span className="event-row__title">
+                        {isServiceEvent(e) && <Briefcase size={13} aria-label="Serviço" className="event-row__svc" />}
+                        {e.title}
+                      </span>
                       <span className="muted small">{e.allDay ? 'Dia inteiro' : `${timeInTz(e.start, tz)}–${timeInTz(e.end, tz)}`}{e.location ? ` · ${e.location}` : ''}</span>
                     </button>
                   </li>
@@ -194,6 +223,13 @@ export default function Agenda() {
         </aside>
       </div>
 
+      <ServiceForm
+        open={serviceForm.open}
+        editing={serviceForm.editing}
+        initialDate={serviceForm.date}
+        initialTime={serviceForm.time}
+        onClose={() => setServiceForm({ open: false, editing: null })}
+      />
       <EventForm
         open={form.open}
         editing={form.editing}

@@ -3,6 +3,7 @@ import {
   ArrowDownCircle,
   ArrowLeftRight,
   ArrowUpCircle,
+  Briefcase,
   CalendarDays,
   ChevronsLeft,
   ChevronsRight,
@@ -24,6 +25,7 @@ export interface NavItem {
 export const NAV_ITEMS: NavItem[] = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/agenda', label: 'Agenda', icon: CalendarDays },
+  { to: '/servicos', label: 'Meus Serviços', icon: Briefcase },
   { to: '/entradas', label: 'Entradas', icon: ArrowDownCircle },
   { to: '/despesas', label: 'Despesas', icon: ArrowUpCircle },
   { to: '/gastos-fixos', label: 'Gastos Fixos', icon: Repeat },

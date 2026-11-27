@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowLeftRight,
+  Briefcase,
   CalendarClock,
   CalendarPlus,
   CheckCircle2,
@@ -27,6 +28,11 @@ import { AccountIcon } from '../components/accounts/AccountIcon';
 import { AnimatedMoney } from '../components/ui/AnimatedMoney';
 import { MonthYearPicker } from '../components/ui/MonthYearPicker';
 import { ledgerBalance } from '../lib/accounts';
+import { buildRows, endTimeOf, upcoming } from '../lib/services';
+import { ServiceForm } from '../components/services/ServiceForm';
+import { ServicePaymentDialog } from '../components/services/ServicePaymentDialog';
+import { PaymentStatusBadge, ServiceStatusBadge } from '../components/services/ServiceBadges';
+import type { ServiceJob } from '../lib/types';
 import { useData } from '../store/DataProvider';
 import { useRates } from '../store/RatesProvider';
 import { GlassCard, PageHeader, EmptyState, Badge } from '../components/ui/Glass';
@@ -48,6 +54,9 @@ export default function Dashboard() {
   const data = useData();
   const { settings, transactions: allTransactions, recurring, events, today, categoryById, setEventDone, accountById, accounts } = data;
   const { view, originals, toPrimary } = useFinance();
+  const { services, clientById } = data;
+  const [serviceForm, setServiceForm] = useState<{ open: boolean; editing: ServiceJob | null }>({ open: false, editing: null });
+  const [servicePaying, setServicePaying] = useState<ServiceJob | null>(null);
   const { quote, loading: rateLoading, error: rateError, lastAttemptAt, refresh } = useRates();
 
   // Consulta a cotação ao abrir o dashboard (sem duplicar a consulta feita na inicialização).
@@ -124,6 +133,12 @@ export default function Dashboard() {
       .sort((a, b) => a.start.localeCompare(b.start))
       .slice(0, 6);
   }, [events, today]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const nextServices = useMemo(() => {
+    const list = upcoming(services, today, timeInTz(new Date(), settings.timezone), 5);
+    const rows = new Map(buildRows(list, allTransactions, today).map((r) => [r.service.id, r]));
+    return list.map((s) => rows.get(s.id)!);
+  }, [services, allTransactions, today, settings.timezone]);
 
   const secondary = quote && quote.base === cur && quote.target === settings.secondaryCurrency ? convertCents(balance, quote.rate) : null;
   /** Conta filtrada em moeda diferente da principal: mostra o equivalente na principal. */
@@ -351,6 +366,45 @@ export default function Dashboard() {
         </GlassCard>
 
         <GlassCard
+          className="span-full"
+          title="Próximos serviços"
+          icon={<Briefcase size={18} />}
+          actions={
+            <Link to="/servicos" className="link-btn">
+              Meus Serviços
+            </Link>
+          }
+        >
+          {nextServices.length === 0 ? (
+            <EmptyState icon={<Briefcase size={28} />} title="Nenhum serviço agendado" action={<Button size="sm" onClick={() => setServiceForm({ open: true, editing: null })}>Adicionar serviço</Button>} />
+          ) : (
+            <ul className="due-list">
+              {nextServices.map(({ service: s, remaining, payment }) => (
+                <li key={s.id} className="due-row">
+                  <button className="due-row__main link-reset" onClick={() => setServiceForm({ open: true, editing: s })}>
+                    <span className="due-row__name">{s.title}</span>
+                    <span className="muted small">
+                      {relativeDay(s.date, today)} · {formatDate(s.date, { year: false })} · {s.startTime}–{endTimeOf(s)}
+                      {clientById(s.clientId) ? ` · ${clientById(s.clientId)!.name}` : ''}
+                    </span>
+                  </button>
+                  <span className="due-row__badges">
+                    <ServiceStatusBadge status={s.status} />
+                    <PaymentStatusBadge status={payment} />
+                  </span>
+                  <span className="due-row__amount">{formatMoney(s.amount, s.currency)}</span>
+                  {remaining > 0 && (
+                    <Button size="sm" variant="primary" onClick={() => setServicePaying(s)}>
+                      Receber
+                    </Button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </GlassCard>
+
+        <GlassCard
           className="span-2"
           title="Últimas movimentações"
           icon={<RefreshCw size={18} />}
@@ -385,6 +439,8 @@ export default function Dashboard() {
         </GlassCard>
       </div>
 
+      <ServiceForm open={serviceForm.open} editing={serviceForm.editing} onClose={() => setServiceForm({ open: false, editing: null })} />
+      <ServicePaymentDialog service={servicePaying} onClose={() => setServicePaying(null)} />
       <AccountForm open={accountForm} onClose={() => setAccountForm(false)} onSaved={(a) => setAccountFilter(a.id)} />
       <TransferForm open={transferForm} onClose={() => setTransferForm(false)} defaultFromId={selectedAccount && !selectedAccount.archived ? selectedAccount.id : undefined} />
       <TransactionForm open={txForm.open} defaultType={txForm.type} editing={txForm.editing} defaultAccountId={selectedAccount?.id} onClose={() => setTxForm((s) => ({ ...s, open: false, editing: null }))} />

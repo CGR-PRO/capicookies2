@@ -6,23 +6,41 @@ import { todayInTz } from '../lib/dates';
 import { paymentKey } from '../lib/recurrence';
 import { effectForEdit, effectForNew } from '../lib/finance';
 import { accountHasMovements, migrateToAccounts, sortAccounts, validateTransfer } from '../lib/accounts';
-import type { Account, AgendaEvent, Category, MediaRecord, RecurringExpense, Settings, Transaction, Transfer } from '../lib/types';
+import type { Account, AgendaEvent, Category, Client, MediaRecord, RecurringExpense, ServiceJob, ServiceStatus, ServiceType, Settings, Transaction, Transfer } from '../lib/types';
+import { durationOf, paidAmount, validatePayment } from '../lib/services';
 
 export type TransactionInput = Omit<Transaction, 'id' | 'createdAt' | 'updatedAt' | 'affectsBalance' | 'balanceDate'> & { id?: string };
 export type CategoryInput = Omit<Category, 'id' | 'createdAt'> & { id?: string };
 export type RecurringInput = Omit<RecurringExpense, 'id' | 'createdAt' | 'updatedAt'> & { id?: string };
 export type AccountInput = Omit<Account, 'id' | 'createdAt' | 'updatedAt' | 'isPrimary' | 'archived' | 'order'> & { id?: string };
 export type TransferInput = Omit<Transfer, 'id' | 'createdAt' | 'updatedAt'> & { id?: string };
+export type ServiceTypeInput = Pick<ServiceType, 'name' | 'color'> & { id?: string };
+export type ClientInput = Omit<Client, 'id' | 'createdAt' | 'updatedAt'> & { id?: string };
+/** Serviço + dados do cliente digitados no formulário (o cliente é criado/atualizado pelo nome). */
+export type ServiceInput = Omit<ServiceJob, 'id' | 'createdAt' | 'updatedAt' | 'clientId' | 'reschedules'> & {
+  id?: string;
+  client: { name: string; phone?: string; email?: string };
+};
+export interface ServicePaymentInput {
+  amount: number;
+  accountId: string;
+  date: string;
+  method?: string;
+  notes?: string;
+}
 export type EventInput = Omit<AgendaEvent, 'id' | 'createdAt' | 'updatedAt' | 'remindedAt'> & { id?: string };
 
 export interface BackupFile {
   app: 'agenda-financeira';
   /** 1 = antes das contas (importado com migração automática); 2 = com contas e transferências. */
-  version: 1 | 2;
+  version: 1 | 2 | 3;
   exportedAt: string;
   settings: Settings;
   accounts?: Account[];
   transfers?: Transfer[];
+  serviceTypes?: ServiceType[];
+  clients?: Client[];
+  services?: ServiceJob[];
   categories: Category[];
   transactions: Transaction[];
   recurring: RecurringExpense[];
@@ -39,6 +57,9 @@ interface DataState {
   transfers: Transfer[];
   recurring: RecurringExpense[];
   events: AgendaEvent[];
+  serviceTypes: ServiceType[];
+  clients: Client[];
+  services: ServiceJob[];
   media: Omit<MediaRecord, 'blob'>[];
   today: string;
   /** Onde os dados estão salvos (arquivo no computador ou navegador). */
@@ -57,6 +78,21 @@ interface DataApi extends DataState {
   deleteAccount(id: string): Promise<void>;
   saveTransfer(input: TransferInput): Promise<Transfer>;
   deleteTransfer(id: string): Promise<void>;
+  saveServiceType(input: ServiceTypeInput): Promise<ServiceType>;
+  setServiceTypeArchived(id: string, archived: boolean): Promise<void>;
+  moveServiceType(id: string, dir: -1 | 1): Promise<void>;
+  deleteServiceType(id: string): Promise<void>;
+  saveClient(input: ClientInput): Promise<Client>;
+  deleteClient(id: string): Promise<void>;
+  saveService(input: ServiceInput): Promise<ServiceJob>;
+  duplicateService(id: string): Promise<ServiceJob>;
+  setServiceStatus(id: string, status: ServiceStatus): Promise<void>;
+  rescheduleService(id: string, date: string, startTime: string, endTime?: string): Promise<void>;
+  deleteService(id: string): Promise<void>;
+  /** Registra (ou corrige, com paymentId) um pagamento: cria/edita uma entrada vinculada ao serviço. */
+  saveServicePayment(serviceId: string, input: ServicePaymentInput, paymentId?: string): Promise<Transaction>;
+  clientById(id: string | null | undefined): Client | undefined;
+  serviceTypeById(id: string | null | undefined): ServiceType | undefined;
   saveRecurring(input: RecurringInput): Promise<RecurringExpense>;
   deleteRecurring(id: string): Promise<void>;
   payOccurrence(recurringId: string, due: string, paidOn: string, amount: number, accountId?: string): Promise<Transaction>;
@@ -81,6 +117,7 @@ interface DataApi extends DataState {
 const DataContext = createContext<DataApi | null>(null);
 
 const nowIso = () => new Date().toISOString();
+
 
 const PLACEHOLDER_ACCOUNT: Account = {
   id: '',
@@ -109,6 +146,9 @@ export function DataProvider({ children, store: injected }: { children: ReactNod
     transfers: [],
     recurring: [],
     events: [],
+    serviceTypes: [],
+    clients: [],
+    services: [],
     media: [],
     today: todayInTz(mergeSettings(undefined).timezone),
     storage: null,
@@ -121,7 +161,7 @@ export function DataProvider({ children, store: injected }: { children: ReactNod
 
   const load = useCallback(async () => {
     try {
-      const [savedSettings, categories, savedAccounts, savedTransactions, transfers, savedRecurring, events, media, seeded] = await Promise.all([
+      const [savedSettings, categories, savedAccounts, savedTransactions, transfers, savedRecurring, events, media, seeded, serviceTypes, clients, services] = await Promise.all([
         store.getKV<Partial<Settings>>('settings'),
         store.list('categories'),
         store.list('accounts'),
@@ -131,6 +171,9 @@ export function DataProvider({ children, store: injected }: { children: ReactNod
         store.list('events'),
         store.list('media'),
         store.getKV<boolean>('seeded'),
+        store.list('serviceTypes'),
+        store.list('clients'),
+        store.list('services'),
       ]);
       let cats = categories;
       if (!seeded && cats.length === 0) {
@@ -157,6 +200,9 @@ export function DataProvider({ children, store: injected }: { children: ReactNod
         transactions: savedTransactions.map((t) => txFix.get(t.id) ?? t),
         transfers,
         recurring: savedRecurring.map((r) => recFix.get(r.id) ?? r),
+        serviceTypes,
+        clients,
+        services,
         events,
         media: media.map(({ blob: _b, ...m }) => m),
         today: todayInTz(settings.timezone),
@@ -362,6 +408,253 @@ export function DataProvider({ children, store: injected }: { children: ReactNod
     [store],
   );
 
+  /* ---------------- Meus Serviços ---------------- */
+
+  const saveServiceType = useCallback(
+    async (input: ServiceTypeInput) => {
+      const name = input.name.trim();
+      if (!name) throw new Error('Informe o nome do tipo de serviço.');
+      if (name.length > 50) throw new Error('Máximo de 50 caracteres.');
+      const s0 = stateRef.current;
+      if (s0.serviceTypes.some((t) => t.id !== input.id && t.name.toLowerCase() === name.toLowerCase())) throw new Error('Já existe um tipo com esse nome.');
+      const existing = input.id ? s0.serviceTypes.find((t) => t.id === input.id) : undefined;
+      const now = nowIso();
+      const t: ServiceType = {
+        id: existing?.id ?? newId(),
+        name,
+        color: input.color,
+        archived: existing?.archived ?? false,
+        order: existing?.order ?? Math.max(0, ...s0.serviceTypes.map((x) => x.order)) + 1,
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+      };
+      await store.put('serviceTypes', t);
+      setState((s) => ({ ...s, serviceTypes: existing ? s.serviceTypes.map((x) => (x.id === t.id ? t : x)) : [...s.serviceTypes, t] }));
+      return t;
+    },
+    [store],
+  );
+
+  const patchServiceTypes = useCallback(
+    async (list: ServiceType[]) => {
+      if (!list.length) return;
+      await store.putMany('serviceTypes', list);
+      const map = new Map(list.map((t) => [t.id, t]));
+      setState((s) => ({ ...s, serviceTypes: s.serviceTypes.map((t) => map.get(t.id) ?? t) }));
+    },
+    [store],
+  );
+
+  const setServiceTypeArchived = useCallback(
+    async (id: string, archived: boolean) => {
+      const t = stateRef.current.serviceTypes.find((x) => x.id === id);
+      if (t) await patchServiceTypes([{ ...t, archived, updatedAt: nowIso() }]);
+    },
+    [patchServiceTypes],
+  );
+
+  const moveServiceType = useCallback(
+    async (id: string, dir: -1 | 1) => {
+      const list = [...stateRef.current.serviceTypes].sort((a, b) => a.order - b.order);
+      const i = list.findIndex((t) => t.id === id);
+      const j = i + dir;
+      if (i < 0 || j < 0 || j >= list.length) return;
+      const now = nowIso();
+      await patchServiceTypes([
+        { ...list[i], order: list[j].order, updatedAt: now },
+        { ...list[j], order: list[i].order, updatedAt: now },
+      ]);
+    },
+    [patchServiceTypes],
+  );
+
+  const deleteServiceType = useCallback(
+    async (id: string) => {
+      if (stateRef.current.services.some((sv) => sv.typeId === id)) throw new Error('Este tipo está em uso. Arquive-o para escondê-lo dos formulários.');
+      await store.remove('serviceTypes', id);
+      setState((s) => ({ ...s, serviceTypes: s.serviceTypes.filter((t) => t.id !== id) }));
+    },
+    [store],
+  );
+
+  const saveClient = useCallback(
+    async (input: ClientInput) => {
+      const name = input.name.trim();
+      if (!name) throw new Error('Informe o nome do cliente.');
+      if (input.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email.trim())) throw new Error('E-mail inválido.');
+      const existing = input.id ? stateRef.current.clients.find((c) => c.id === input.id) : undefined;
+      const now = nowIso();
+      const c: Client = {
+        ...input,
+        name,
+        phone: input.phone?.trim() || undefined,
+        email: input.email?.trim() || undefined,
+        address: input.address?.trim() || undefined,
+        notes: input.notes?.trim() || undefined,
+        id: existing?.id ?? newId(),
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+      };
+      await store.put('clients', c);
+      setState((s) => ({ ...s, clients: existing ? s.clients.map((x) => (x.id === c.id ? c : x)) : [...s.clients, c] }));
+      return c;
+    },
+    [store],
+  );
+
+  const deleteClient = useCallback(
+    async (id: string) => {
+      if (stateRef.current.services.some((sv) => sv.clientId === id)) throw new Error('Este cliente tem serviços cadastrados. Exclua ou altere os serviços antes.');
+      await store.remove('clients', id);
+      setState((s) => ({ ...s, clients: s.clients.filter((c) => c.id !== id) }));
+    },
+    [store],
+  );
+
+  const putService = useCallback(
+    async (sv: ServiceJob, existed: boolean) => {
+      await store.put('services', sv);
+      setState((s) => ({ ...s, services: existed ? s.services.map((x) => (x.id === sv.id ? sv : x)) : [...s.services, sv] }));
+      return sv;
+    },
+    [store],
+  );
+
+  const saveService = useCallback(
+    async (input: ServiceInput) => {
+      const title = input.title.trim();
+      if (!title) throw new Error('Informe o nome do serviço.');
+      if (!input.client.name.trim()) throw new Error('Informe o nome do cliente.');
+      if (!Number.isInteger(input.amount) || input.amount < 0) throw new Error('Valor inválido.');
+      const s0 = stateRef.current;
+      // Cliente: reaproveita o cadastro pelo nome (sem duplicar) e atualiza os contatos informados.
+      const cname = input.client.name.trim();
+      const found = s0.clients.find((c) => c.name.toLowerCase() === cname.toLowerCase());
+      const client = await saveClient({
+        id: found?.id,
+        name: found?.name ?? cname,
+        phone: input.client.phone?.trim() || found?.phone,
+        email: input.client.email?.trim() || found?.email,
+        address: found?.address ?? input.address,
+        notes: found?.notes,
+      });
+      const existing = input.id ? s0.services.find((x) => x.id === input.id) : undefined;
+      if (existing && existing.currency !== input.currency && paidAmount(existing.id, s0.transactions) > 0) {
+        throw new Error('A moeda não pode mudar depois de registrar pagamentos.');
+      }
+      const now = nowIso();
+      const { client: _c, ...rest } = input;
+      const sv: ServiceJob = {
+        ...rest,
+        title,
+        clientId: client.id,
+        address: input.address?.trim() || undefined,
+        notes: input.notes?.trim() || undefined,
+        endTime: input.endTime || undefined,
+        durationMin: input.endTime ? undefined : input.durationMin,
+        paymentDue: input.paymentDue || undefined,
+        reschedules: existing?.reschedules,
+        id: existing?.id ?? newId(),
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+      };
+      return putService(sv, !!existing);
+    },
+    [saveClient, putService],
+  );
+
+  const duplicateService = useCallback(
+    async (id: string) => {
+      const src = stateRef.current.services.find((x) => x.id === id);
+      if (!src) throw new Error('Serviço não encontrado.');
+      const now = nowIso();
+      // A cópia começa agendada e sem pagamentos (dinheiro nunca é duplicado).
+      return putService({ ...src, id: newId(), title: `${src.title} (cópia)`, status: 'scheduled', reschedules: undefined, createdAt: now, updatedAt: now }, false);
+    },
+    [putService],
+  );
+
+  const setServiceStatus = useCallback(
+    async (id: string, status: ServiceStatus) => {
+      const sv = stateRef.current.services.find((x) => x.id === id);
+      if (!sv || sv.status === status) return;
+      await putService({ ...sv, status, updatedAt: nowIso() }, true);
+    },
+    [putService],
+  );
+
+  const rescheduleService = useCallback(
+    async (id: string, date: string, startTime: string, endTime?: string) => {
+      const sv = stateRef.current.services.find((x) => x.id === id);
+      if (!sv) throw new Error('Serviço não encontrado.');
+      const now = nowIso();
+      await putService(
+        {
+          ...sv,
+          date,
+          startTime,
+          endTime: endTime || undefined,
+          // Sem novo término, mantém a mesma duração do atendimento.
+          durationMin: endTime ? undefined : durationOf(sv),
+          status: 'rescheduled',
+          reschedules: [...(sv.reschedules ?? []), { fromDate: sv.date, fromTime: sv.startTime, toDate: date, toTime: startTime, at: now }],
+          updatedAt: now,
+        },
+        true,
+      );
+    },
+    [putService],
+  );
+
+  const deleteService = useCallback(
+    async (id: string) => {
+      // Pagamentos recebidos continuam no financeiro (o dinheiro entrou), só deixam de estar vinculados.
+      const s0 = stateRef.current;
+      const sv = s0.services.find((x) => x.id === id);
+      const now = nowIso();
+      const linked = s0.transactions
+        .filter((t) => t.serviceId === id)
+        .map((t) => ({ ...t, serviceId: undefined, notes: [t.notes, `Serviço excluído: ${sv?.title ?? ''}`].filter(Boolean).join(' · '), updatedAt: now }));
+      if (linked.length) await store.putMany('transactions', linked);
+      await store.remove('services', id);
+      const map = new Map(linked.map((t) => [t.id, t]));
+      setState((s) => ({ ...s, services: s.services.filter((x) => x.id !== id), transactions: s.transactions.map((t) => map.get(t.id) ?? t) }));
+    },
+    [store],
+  );
+
+  const saveServicePayment = useCallback(
+    async (serviceId: string, input: ServicePaymentInput, paymentId?: string) => {
+      const s0 = stateRef.current;
+      const sv = s0.services.find((x) => x.id === serviceId);
+      if (!sv) throw new Error('Serviço não encontrado.');
+      const acc = s0.accounts.find((a) => a.id === input.accountId);
+      if (!acc) throw new Error('Selecione a conta que recebeu o pagamento.');
+      if (acc.currency !== sv.currency) throw new Error(`Escolha uma conta em ${sv.currency}, a moeda deste serviço.`);
+      const editing = paymentId ? s0.transactions.find((t) => t.id === paymentId && t.serviceId === serviceId) : undefined;
+      if (paymentId && !editing) throw new Error('Pagamento não encontrado.');
+      const err = validatePayment(sv, paidAmount(serviceId, s0.transactions), input.amount, editing?.amount ?? 0);
+      if (err) throw new Error(err);
+      // Categoria "Serviços" (entrada) criada uma vez e reaproveitada.
+      let cat = s0.categories.find((c) => c.type === 'income' && c.name.toLowerCase() === 'serviços');
+      if (!cat) cat = await saveCategory({ name: 'Serviços', type: 'income', color: '#1baf7a' });
+      const client = s0.clients.find((c) => c.id === sv.clientId);
+      return saveTransaction({
+        id: editing?.id,
+        type: 'income',
+        accountId: acc.id,
+        amount: input.amount,
+        description: `Serviço: ${sv.title}${client ? ` — ${client.name}` : ''}`.slice(0, 120),
+        categoryId: editing?.categoryId ?? cat.id,
+        date: input.date,
+        notes: input.notes?.trim() || undefined,
+        serviceId,
+        paymentMethod: input.method || undefined,
+      });
+    },
+    [saveCategory, saveTransaction],
+  );
+
   const saveRecurring = useCallback(
     async (input: RecurringInput) => {
       if (!input.name.trim()) throw new Error('Informe o nome da despesa.');
@@ -479,13 +772,16 @@ export function DataProvider({ children, store: injected }: { children: ReactNod
     const s = stateRef.current;
     return {
       app: 'agenda-financeira',
-      version: 2,
+      version: 3,
       exportedAt: nowIso(),
       settings: s.settings,
       categories: s.categories,
       accounts: s.accounts,
       transactions: s.transactions,
       transfers: s.transfers,
+      serviceTypes: s.serviceTypes,
+      clients: s.clients,
+      services: s.services,
       recurring: s.recurring,
       events: s.events,
     };
@@ -503,6 +799,9 @@ export function DataProvider({ children, store: injected }: { children: ReactNod
       // Backups antigos (v1) não têm contas: a migração em load() cria a Conta Principal.
       await store.putMany('accounts', data.accounts ?? []);
       await store.putMany('transfers', data.transfers ?? []);
+      await store.putMany('serviceTypes', data.serviceTypes ?? []);
+      await store.putMany('clients', data.clients ?? []);
+      await store.putMany('services', data.services ?? []);
       await store.putMany('transactions', data.transactions ?? []);
       await store.putMany('recurring', data.recurring ?? []);
       await store.putMany('events', data.events ?? []);
@@ -519,6 +818,8 @@ export function DataProvider({ children, store: injected }: { children: ReactNod
   const api = useMemo<DataApi>(() => {
     const catMap = new Map(state.categories.map((c) => [c.id, c]));
     const accMap = new Map(state.accounts.map((a) => [a.id, a]));
+    const clientMap = new Map(state.clients.map((c) => [c.id, c]));
+    const typeMap = new Map(state.serviceTypes.map((t) => [t.id, t]));
     const sorted = sortAccounts(state.accounts);
     return {
       ...state,
@@ -548,11 +849,25 @@ export function DataProvider({ children, store: injected }: { children: ReactNod
       resetAll,
       categoryById: (id) => (id ? catMap.get(id) : undefined),
       accountById: (id) => (id ? accMap.get(id) : undefined),
+      clientById: (id) => (id ? clientMap.get(id) : undefined),
+      serviceTypeById: (id) => (id ? typeMap.get(id) : undefined),
+      saveServiceType,
+      setServiceTypeArchived,
+      moveServiceType,
+      deleteServiceType,
+      saveClient,
+      deleteClient,
+      saveService,
+      duplicateService,
+      setServiceStatus,
+      rescheduleService,
+      deleteService,
+      saveServicePayment,
       // Antes do carregamento ainda não há contas: um marcador neutro evita checagens de null.
       primaryAccount: sorted.find((a) => a.isPrimary) ?? sorted[0] ?? PLACEHOLDER_ACCOUNT,
       activeAccounts: sorted.filter((a) => !a.archived),
     };
-  }, [state, store, updateSettings, saveCategory, deleteCategory, saveTransaction, deleteTransaction, saveAccount, setAccountArchived, deleteAccount, saveTransfer, deleteTransfer, saveRecurring, deleteRecurring, payOccurrence, saveEvent, deleteEvent, patchEvent, addMedia, removeMedia, getMediaBlob, exportBackup, importBackup, resetAll]);
+  }, [state, store, saveServiceType, setServiceTypeArchived, moveServiceType, deleteServiceType, saveClient, deleteClient, saveService, duplicateService, setServiceStatus, rescheduleService, deleteService, saveServicePayment, updateSettings, saveCategory, deleteCategory, saveTransaction, deleteTransaction, saveAccount, setAccountArchived, deleteAccount, saveTransfer, deleteTransfer, saveRecurring, deleteRecurring, payOccurrence, saveEvent, deleteEvent, patchEvent, addMedia, removeMedia, getMediaBlob, exportBackup, importBackup, resetAll]);
 
   return <DataContext.Provider value={api}>{children}</DataContext.Provider>;
 }

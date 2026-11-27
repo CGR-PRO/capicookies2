@@ -168,3 +168,58 @@ export interface MediaRecord {
   blob: Blob;
   createdAt: string;
 }
+
+/* ---------------- Meus Serviços ---------------- */
+
+export interface ServiceType {
+  id: string;
+  name: string;
+  color: string;
+  archived: boolean;
+  order: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Client {
+  id: string;
+  name: string;
+  phone?: string;
+  email?: string;
+  address?: string;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type ServiceStatus = 'scheduled' | 'in_progress' | 'done' | 'rescheduled' | 'cancelled';
+/** Calculado a partir dos pagamentos registrados e da data prevista (nunca gravado). */
+export type PaymentStatus = 'pending' | 'partial' | 'paid' | 'overdue';
+
+export interface ServiceJob {
+  id: string;
+  title: string;
+  typeId: string | null;
+  clientId: string | null;
+  /** Endereço ou local do atendimento. */
+  address?: string;
+  /** Data do serviço (YYYY-MM-DD) no fuso configurado. */
+  date: string;
+  /** Horário de início (HH:mm). */
+  startTime: string;
+  /** Horário de término (HH:mm) — ou use durationMin. */
+  endTime?: string;
+  durationMin?: number;
+  /** Valor a cobrar, em centavos da moeda do serviço. */
+  amount: number;
+  currency: string;
+  paymentMethod?: string;
+  /** Data prevista de pagamento (YYYY-MM-DD). */
+  paymentDue?: string;
+  notes?: string;
+  status: ServiceStatus;
+  /** Histórico de reagendamentos. */
+  reschedules?: { fromDate: string; fromTime: string; toDate: string; toTime: string; at: string }[];
+  createdAt: string;
+  updatedAt: string;
+}

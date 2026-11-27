@@ -10,7 +10,7 @@
  * `createStore()`. Nenhum componente precisa ser alterado.
  */
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
-import type { Account, AgendaEvent, Category, MediaRecord, RecurringExpense, Transaction, Transfer } from './types';
+import type { Account, AgendaEvent, Category, Client, MediaRecord, RecurringExpense, ServiceJob, ServiceType, Transaction, Transfer } from './types';
 
 export interface Collections {
   categories: Category;
@@ -20,6 +20,9 @@ export interface Collections {
   media: MediaRecord;
   accounts: Account;
   transfers: Transfer;
+  serviceTypes: ServiceType;
+  clients: Client;
+  services: ServiceJob;
 }
 
 export type CollectionName = keyof Collections;
@@ -50,12 +53,15 @@ interface AppDB extends DBSchema {
   media: { key: string; value: MediaRecord };
   accounts: { key: string; value: Account };
   transfers: { key: string; value: Transfer; indexes: { by_date: string } };
+  serviceTypes: { key: string; value: ServiceType };
+  clients: { key: string; value: Client };
+  services: { key: string; value: ServiceJob; indexes: { by_date: string } };
   kv: { key: string; value: unknown };
 }
 
 const DB_NAME = 'agenda-financeira';
-/** v1: dados originais · v2: contas e transferências (migração não destrutiva). */
-const DB_VERSION = 2;
+/** v1: dados originais · v2: contas e transferências · v3: Meus Serviços (migrações não destrutivas). */
+const DB_VERSION = 3;
 
 export class IndexedDBStore implements DataStore {
   private dbp: Promise<IDBPDatabase<AppDB>>;
@@ -78,6 +84,11 @@ export class IndexedDBStore implements DataStore {
           db.createObjectStore('accounts', { keyPath: 'id' });
           const tr = db.createObjectStore('transfers', { keyPath: 'id' });
           tr.createIndex('by_date', 'date');
+        }
+        if (oldVersion < 3) {
+          db.createObjectStore('serviceTypes', { keyPath: 'id' });
+          db.createObjectStore('clients', { keyPath: 'id' });
+          db.createObjectStore('services', { keyPath: 'id' }).createIndex('by_date', 'date');
         }
       },
     });
@@ -121,7 +132,7 @@ export class IndexedDBStore implements DataStore {
 
   async clearAll(options?: { keepMedia?: boolean }): Promise<void> {
     const db = await this.dbp;
-    const all = ['categories', 'transactions', 'recurring', 'events', 'media', 'accounts', 'transfers', 'kv'] as const;
+    const all = ['categories', 'transactions', 'recurring', 'events', 'media', 'accounts', 'transfers', 'serviceTypes', 'clients', 'services', 'kv'] as const;
     const names = options?.keepMedia ? all.filter((n) => n !== 'media') : all;
     const tx = db.transaction(names as any, 'readwrite');
     await Promise.all([...names.map((n) => tx.objectStore(n as any).clear()), tx.done]);
@@ -134,14 +145,14 @@ export class IndexedDBStore implements DataStore {
   /** true se houver algum dado salvo (usado para migrar para o arquivo). */
   async hasData(): Promise<boolean> {
     const db = await this.dbp;
-    for (const n of ['transactions', 'accounts', 'recurring', 'events', 'categories', 'transfers', 'media'] as const) {
+    for (const n of ['transactions', 'accounts', 'recurring', 'events', 'categories', 'transfers', 'media', 'services', 'clients', 'serviceTypes'] as const) {
       if ((await db.count(n as any)) > 0) return true;
     }
     return (await db.get('kv', 'settings')) !== undefined;
   }
 }
 
-export const COLLECTION_NAMES: CollectionName[] = ['categories', 'transactions', 'recurring', 'events', 'media', 'accounts', 'transfers'];
+export const COLLECTION_NAMES: CollectionName[] = ['categories', 'transactions', 'recurring', 'events', 'media', 'accounts', 'transfers', 'serviceTypes', 'clients', 'services'];
 
 type Op =
   | { op: 'put'; col: CollectionName; item: unknown }
